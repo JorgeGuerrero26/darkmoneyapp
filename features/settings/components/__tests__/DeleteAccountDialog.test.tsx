@@ -9,10 +9,16 @@ jest.mock("../../../../services/queries/account-deletion", () => ({
 }));
 jest.mock("../../../../components/ui/SafeBlurView", () => ({ SafeBlurView: () => null }));
 
-// eslint-disable-next-line import/first
 import { Text, TextInput } from "react-native";
-// eslint-disable-next-line import/first
 import { DeleteAccountDialog } from "../DeleteAccountDialog";
+
+const mountedTrees = new Set<ReturnType<typeof create>>();
+afterEach(async () => {
+  await act(async () => {
+    for (const tree of mountedTrees) tree.unmount();
+    mountedTrees.clear();
+  });
+});
 
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
@@ -26,6 +32,7 @@ function deleteButton(tree: { root: { findAll: (fn: (node: { props: Record<strin
 async function render(onDeleted = jest.fn(async () => undefined)) {
   let tree: ReturnType<typeof create>;
   act(() => { tree = create(<DeleteAccountDialog visible onClose={jest.fn()} onDeleted={onDeleted} />); });
+  mountedTrees.add(tree!);
   await settle();
   return { tree: tree!, onDeleted };
 }
