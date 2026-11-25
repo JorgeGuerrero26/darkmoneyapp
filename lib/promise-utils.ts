@@ -1,3 +1,5 @@
+import { raceWithTimeout } from "@jorgeguerrero26/darkcompany-core";
+
 // Sprint 6 — helpers de resiliencia para llamadas asincronas.
 // Usado por el headless task de notificaciones (lib/notification-detection-headless.ts)
 // y cualquier flujo donde una query bloqueante pueda colgar la app sin feedback.
@@ -14,13 +16,7 @@ export class TimeoutError extends Error {
 }
 
 export function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new TimeoutError(label, ms)), ms);
-  });
-  return Promise.race([Promise.resolve(promise), timeoutPromise]).finally(() => {
-    if (timer) clearTimeout(timer);
-  }) as Promise<T>;
+  return raceWithTimeout(promise, ms, () => new TimeoutError(label, ms));
 }
 
 export type RetryOptions = {

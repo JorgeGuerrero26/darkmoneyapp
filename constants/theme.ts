@@ -1,3 +1,8 @@
+import { nativeColors, nativeRadii, nativeSpacing, nativeFontSize, nativeFonts } from "@jorgeguerrero26/darkcompany-tokens/native";
+
+// Preserve the product's existing string-valued theme contract for presenters.
+const nativePalette: { [Key in keyof typeof nativeColors]: string } = nativeColors;
+
 // ─── Color palette ───────────────────────────────────────────────────────────
 // Rediseño "Libro contable nocturno" (2026-08-27). Grafito CÁLIDO, no azulado: el negro
 // azulado es la firma visual de cripto y de cada plantilla de dashboard. Misma luminosidad,
@@ -14,19 +19,19 @@ export const COLORS = {
   // Aliases (keep compatibility with existing screens)
   bgDeep:  "#141312",
   bgVoid:  "#0E0D0C",
-  bg:      "#141312",
+  bg:      nativePalette.bg,
   bgCard:  "#1C1B19",   // matches mist
   bgInput: "#252320",   // inputs, chips, tiles, pressed — un paso MÁS que la tarjeta
   bgModal: "#0E0D0C",
 
   // Text — el contraste SUBE respecto a la paleta azul. Metadatos y placeholders dejan de
   // compartir token: antes ambos eran #96A2B5 (6.6:1) sin distinguirse.
-  ink:     "#F4F1EC",   // primary text — 15.3:1 sobre tarjeta
-  storm:   "#A39C90",   // metadatos y placeholders — 6.3:1
-  fog:     "#C4BEB4",   // subtítulos, labels, stats, chips — 9.4:1
+  ink:     nativePalette.ink,   // primary text — 15.3:1 sobre tarjeta
+  storm:   nativePalette.storm,   // metadatos y placeholders — 6.3:1
+  fog:     nativePalette.fog,   // subtítulos, labels, stats, chips — 9.4:1
   text:    "#F4F1EC",
   textMuted:    "#A39C90",
-  textDisabled: "#6B6459",   // 2.9:1
+  textDisabled: nativePalette.textDisabled,   // 2.9:1
   textInverse:  "#141312",   // texto sobre superficie clara
 
   // Accents
@@ -35,15 +40,15 @@ export const COLORS = {
   gold:     "#D9B65C",  // ámbar — vence pronto, pago detectado, revisar
   // Danger split: soft para pérdida financiera, strong para acciones destructivas
   dangerSoft:   "#E2A07E",  // arcilla — gasto, saldo negativo, tope excedido
-  dangerStrong: "#EC7466",  // rojo — eliminar, error, validación
+  dangerStrong: nativePalette.dangerStrong,  // rojo — eliminar, error, validación
 
   // Acción principal SIN TONO. El menta era acción, éxito, ingreso, foco y marca a la vez
   // (766 usos del mismo hex entre primary/income/pine/success): un token con cinco
   // significados no comunica ninguno, y menta neón sobre negro azulado es, literalmente, la
   // paleta de un exchange. En hueso gana contraste (16.5:1) y deja los cinco colores libres
   // para significar solo plata. Migrar aquí SOLO los botones primarios — ver fase 1 del plan.
-  action:     "#F4F1EC",
-  actionText: "#141312",
+  action:     nativePalette.action,
+  actionText: nativePalette.actionText,
 
   // Pro / IA — tono propio y exclusivo. Lo que dice la IA es una opinión; lo que dice un
   // saldo es un hecho. Con el mismo color el usuario no sabe qué puede auditar.
@@ -59,7 +64,7 @@ export const COLORS = {
   dangerMuted: "rgba(226,160,126,0.12)",
   success:     "#86CE96",
   successMuted: "rgba(134,206,150,0.12)",
-  warning:     "#D9B65C",
+  warning:     nativePalette.warning,
   warningMuted: "rgba(217,182,92,0.12)",
   info:        "#9DB2DE",
   infoMuted:   "rgba(157,178,222,0.12)",
@@ -280,28 +285,13 @@ export const SURFACE = {
 };
 
 // ─── Spacing ──────────────────────────────────────────────────────────────────
-export const SPACING = {
-  xs:   4,
-  sm:   8,
-  md:   12,
-  lg:   16,
-  xl:   20,
-  xxl:  24,
-  xxxl: 32,
-};
+export const SPACING = nativeSpacing;
 
 // ─── Border radius ────────────────────────────────────────────────────────────
 // Rediseño fase 2: la escala se cierra entera. 12/18/22/28 es de las cosas que más hacen que
 // la app se vea de plantilla — una tarjeta de reporte no es un globo. Cerrar el radio hace
 // que las cifras alineadas parezcan columnas de un reporte, que es el registro que se busca.
-export const RADIUS = {
-  sm:    4,    // mini chips / tags          (era 12)
-  md:    8,    // buttons, inputs, fields    (era 18)
-  lg:   10,    // icon avatars / account icons (era 22)
-  xl:   14,    // cards, modals              (era 28)
-  sheet: 20,   // hojas — SOLO las esquinas de arriba
-  full: 9999,  // badges, status pills
-};
+export const RADIUS = nativeRadii;
 
 // ─── Material Shape (alias for RADIUS) ─────────────────────────────────────────
 // Semantic name following Material Design 3 shape categories.
@@ -312,17 +302,7 @@ export const SHAPE = RADIUS;
 // La escala se CONSERVA: 11–32 ya estaba bien resuelta y migrarla no compra nada. Solo se
 // suman los dos tamaños de cifra que el rediseño necesita, y llevan nombre semántico porque
 // tienen un único uso cada uno.
-export const FONT_SIZE = {
-  xs:   11,   // labels de sección, encabezado de día
-  sm:   13,   // metadatos, subtítulos, chips
-  md:   15,   // título de fila, cuerpo, inputs
-  lg:   17,   // monto de fila
-  xl:   20,   // título de hoja
-  xxl:  24,   // título de pantalla
-  xxxl: 32,   // cifra de tarjeta
-  display:     44,   // patrimonio neto
-  amountInput: 46,   // el monto mientras lo escribes
-};
+export const FONT_SIZE = nativeFontSize;
 
 // ─── Font weights ─────────────────────────────────────────────────────────────
 export const FONT_WEIGHT = {
@@ -343,12 +323,4 @@ export const FONT_WEIGHT = {
 // - Manrope pierde detalle en la ñ, los acentos y la puntuación a 11–13px, que en ESPAÑOL
 //   pesa mucho más que en inglés. Plex tiene terminales rectas, aperturas más grandes y
 //   diacríticos diseñados para tamaño chico.
-export const FONT_FAMILY = {
-  heading:       "Archivo_600SemiBold",     // titles, KPIs, enteros del monto
-  // El símbolo de moneda va un peso por debajo del número, dentro de la MISMA cifra: sabes
-  // en qué moneda estás sin que la moneda compita con el importe.
-  headingMedium: "Archivo_500Medium",
-  body:          "IBMPlexSans_400Regular",  // body text, descriptions
-  bodyMedium:    "IBMPlexSans_500Medium",   // labels, subtitles
-  bodySemibold:  "IBMPlexSans_600SemiBold", // caps labels, button text
-};
+export const FONT_FAMILY = nativeFonts;
