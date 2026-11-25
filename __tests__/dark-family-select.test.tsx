@@ -43,7 +43,7 @@ it("rechaza opciones deshabilitadas y conserva el Modal anfitrión", async () =>
   expect(renderer.root.findAllByType(Modal)).toHaveLength(0);
 });
 it("permite selección múltiple sin cerrar hasta Listo", async () => {
-  await mount({ ...base, multiple: true, value: [null] });
+  await mount({ ...base, multiple: true, value: [null], onChange });
   await act(async () => option("Cero").props.onPress());
   expect(onChange).toHaveBeenCalledWith([null, 0]);
   expect(onClose).not.toHaveBeenCalled();
