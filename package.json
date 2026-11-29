@@ -75,9 +75,9 @@
     "react-native-url-polyfill": "^2.0.0",
     "react-native-worklets": "0.5.1",
     "zustand": "^5.0.0",
-    "@jorgeguerrero26/darkcompany-tokens": "file:vendor/jorgeguerrero26-darkcompany-tokens-0.5.0.tgz",
-    "@jorgeguerrero26/darkcompany-core": "file:vendor/jorgeguerrero26-darkcompany-core-0.5.0.tgz",
-    "@jorgeguerrero26/darkcompany-ui-native": "file:vendor/jorgeguerrero26-darkcompany-ui-native-0.5.0.tgz"
+    "@jorgeguerrero26/darkcompany-tokens": "file:vendor/jorgeguerrero26-darkcompany-tokens-0.6.0.tgz",
+    "@jorgeguerrero26/darkcompany-core": "file:vendor/jorgeguerrero26-darkcompany-core-0.6.0.tgz",
+    "@jorgeguerrero26/darkcompany-ui-native": "file:vendor/jorgeguerrero26-darkcompany-ui-native-0.6.0.tgz"
   },
   "devDependencies": {
     "@babel/core": "^7.24.0",
