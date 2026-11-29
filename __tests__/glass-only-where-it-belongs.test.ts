@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readComponentSource } from "./read-component-source";
 import { join } from "node:path";
 
 const ROOT = join(__dirname, "..");
@@ -63,13 +64,13 @@ describe("el vidrio esmerilado solo sobrevive donde algo pasa por detrás", () =
 
   it("los dos sitios permitidos siguen difuminando", () => {
     for (const rel of ALLOWED) {
-      const source = readFileSync(join(ROOT, rel), "utf8");
+      const source = readComponentSource(join(ROOT, rel));
       expect(/<SafeBlurView[^>]*\sblur[\s/>]/.test(source)).toBe(true);
     }
   });
 
   it("SafeBlurView no difumina si no se lo piden", () => {
-    const source = readFileSync(join(ROOT, "components/ui/SafeBlurView.tsx"), "utf8");
+    const source = readComponentSource(join(ROOT, "components/ui/SafeBlurView.tsx"));
     expect(source).toMatch(/blur\s*=\s*false/);
   });
 });

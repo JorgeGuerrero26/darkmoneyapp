@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { FONT_FAMILY } from "../constants/theme";
 
 const ROOT = join(__dirname, "..");
 
@@ -20,10 +21,7 @@ function readFile(rel: string): string {
 }
 
 function declaredFamilies(): string[] {
-  const theme = readFile("constants/theme.ts");
-  const block = theme.slice(theme.indexOf("export const FONT_FAMILY"));
-  const body = block.slice(0, block.indexOf("};"));
-  return [...body.matchAll(/"([A-Za-z]+_\d{3}[A-Za-z]+)"/g)].map((m) => m[1]);
+  return Object.values(FONT_FAMILY);
 }
 
 function loadedFaces(): string[] {

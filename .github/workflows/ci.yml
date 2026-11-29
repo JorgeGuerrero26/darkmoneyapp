@@ -21,6 +21,9 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Verificar paquetes de familia
+        run: node vendor/verify.mjs
+
       # npm run typecheck regenera .expo/types/router.d.ts (scripts/generate-route-types.mjs)
       # antes de tsc: las rutas tipadas de expo-router se validan también en CI.
       - name: Typecheck

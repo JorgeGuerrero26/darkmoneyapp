@@ -1,19 +1,19 @@
 {
   "packages": {
     "@jorgeguerrero26/darkcompany-tokens": {
-      "version": "0.3.0",
-      "file": "jorgeguerrero26-darkcompany-tokens-0.3.0.tgz",
-      "sha256": "4209ddd3d2e3acdf0fd0f80acbd782a21dfab04dafaba583f87e8e39fb363109"
+      "version": "0.5.0",
+      "file": "jorgeguerrero26-darkcompany-tokens-0.5.0.tgz",
+      "sha256": "f7f94e3e5199f37a24757bd06326e740aa17ae7b12906386a3180448c352094a"
     },
     "@jorgeguerrero26/darkcompany-core": {
-      "version": "0.3.0",
-      "file": "jorgeguerrero26-darkcompany-core-0.3.0.tgz",
-      "sha256": "47743ccf94ddb0adcbd07a5ed30aa0845c5c8653fe333d23d176341c293aee7d"
+      "version": "0.5.0",
+      "file": "jorgeguerrero26-darkcompany-core-0.5.0.tgz",
+      "sha256": "787cbe9a35443059d6e012716ac0eae7ba04a32dd1ba2b9b6a48a817c700469c"
     },
     "@jorgeguerrero26/darkcompany-ui-native": {
-      "version": "0.3.0",
-      "file": "jorgeguerrero26-darkcompany-ui-native-0.3.0.tgz",
-      "sha256": "84fb42bd7c486c6946f0107b49240c3e642f5a5381e02db1cc2d341c6039daba"
+      "version": "0.5.0",
+      "file": "jorgeguerrero26-darkcompany-ui-native-0.5.0.tgz",
+      "sha256": "f499ec2ee79b8e36981ba2351c9d9d918f3405ccda8c4b5d39eafbffb3b6ca34"
     }
   }
 }

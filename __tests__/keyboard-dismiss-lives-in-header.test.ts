@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readComponentSource } from "./read-component-source";
 
 /**
  * Cerrar el teclado se hace desde la cabecera de la hoja, en todos los formularios.
@@ -17,7 +17,7 @@ import { join } from "node:path";
 const ROOT = join(__dirname, "..");
 
 function leer(...partes: string[]): string {
-  return readFileSync(join(ROOT, ...partes), "utf8");
+  return readComponentSource(join(ROOT, ...partes));
 }
 
 describe("cerrar el teclado", () => {
