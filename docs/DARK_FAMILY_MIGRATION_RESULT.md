@@ -2,7 +2,7 @@
 
 Cierre de código: 2026-11-29. Plan e inventario iniciales del 2026-11-25.
 
-## Implementado
+## Base inicial (0.5.0)
 
 - [DarkCompanyUI](../../DarkCompanyUI/) mantiene cuatro paquetes 0.5.0: tokens,
   core, UI web y UI nativa. Los valores originales del tema móvil se conservaron.
@@ -43,9 +43,7 @@ el backend y su dominio es trabajo del producto que se cree.
 
 [DarkMoneyShared](../../DarkMoneyShared/) conserva el dominio financiero. Auth,
 usuarios, proyectos de datos, reglas de cuotas, rutas de producto y tablas offline
-no se unificaron. Los calendarios móviles que aplican la política de fechas de
-DarkMoney siguen en la app; no se sustituyeron por el contrato de fechas limitado
-de otro producto. Los controles sin uso demostrado tampoco se publican como
+no se unificaron. En la fase inicial los calendarios móviles seguían locales; la fase 0.6.0 extrae su presentación y conserva la política de fechas de DarkMoney en adaptadores. Los controles sin uso demostrado tampoco se publican como
 componentes de familia por el solo hecho de ser genéricos.
 
 No se copiaron claves, IDs de EAS/Supabase, datos ni canales OTA a los starters.
@@ -86,3 +84,30 @@ actualizaciones generales ajenas a esta migración. El lint global termina con
 adaptadores y pruebas de esta unidad no produjo errores; mostró tres advertencias
 de dependencias de efectos en ActivityNotice/BiometricLock, que no se modificaron.
 Typecheck, pruebas y diff --check pasaron.
+
+## Modularización adicional (0.6.0, 2026-11-29)
+
+Estándares confirmados: **DarkFit para web y DarkMoneyApp para móvil**. La biblioteca registra esta decisión en AGENTS y APP_GUIDE; las apps conservan sus reglas de producto.
+
+- Seis módulos de fecha/hora extraídos: DateTimeCalendar, DatePickerSheet, DatePickerInput, FormDateRow, DateTimeSheet y TimePickerInput. DarkMoney proporciona todayPeru y conserva los hosts Modal. El calendario nativo y el web mantienen cuadrículas y copy propios.
+- Se extrajo el feedback activo de components/DarkMoneyToast.tsx, junto con provider, UndoNotice, ActivityNotice, OfflineNotice, PendingSyncMeta y SyncStatusLine. El antiguo components/ui/Toast.tsx no es el renderer montado en la raíz y no se convirtió en un segundo estándar.
+- ScreenHeader comparte presentación y recibe slots. Las consultas de plan, sincronización y hápticos se conservan en la app.
+- Core comparte FormFieldRule y validaciones básicas, concurrencia acotada, cola acotada y limitación de logs. Los importes, la selección de cuentas y el transporte de logs conservan reglas locales. DarkFit consume la misma cola y limitador, eliminando las copias.
+- La biblioteca contiene 50 módulos nativos inventariados y organiza ambas plataformas en primitives/forms/feedback/overlays/resources/navigation/charts, conservando imports de compatibilidad. Los tokens generales y la extensión opcional de nutrición están separados; DarkFit activa esa extensión en Tailwind.
+- Los starters ejercitan los paquetes: móvil con encabezado, fecha opcional, reglas y ToastProvider; web con ToastProvider de DarkFit. No hay credenciales o servicios compartidos.
+
+| Verificación 0.6.0 | Resultado |
+|---|---|
+| Biblioteca | TypeScript web/nativo; 38 pruebas core/tokens; 2 del generador; fronteras: pasan. |
+| DarkMoneyApp | TypeScript; 253 suites/1.964 pruebas existentes y 5 nuevas de composición: pasan. Se mantiene --forceExit por handles de la suite. |
+| Integración móvil dirigida | 19 pruebas: fecha con referencia del host, cancelación/limpieza, metadatos, offset del aviso, callback actual de deshacer y adaptadores existentes: pasan. |
+| DarkFit | TypeScript, 39 suites/259 pruebas y build: pasan. |
+| Consumo reproducible | Archivos 0.6.0, SHA-256, instalación y locks actualizados en las dos apps. |
+| Starters nuevos | Instalación independiente; TypeScript en ambos; build web y exports iOS/Android nativos: pasan. |
+| Navegador del starter web | Crear/guardar con aviso Guardado, buscar, archivar, filtrar y restaurar: verificado. |
+| Export de DarkMoneyApp | iOS/Android: pasa. |
+| Lint | Archivos modificados sin errores ni advertencias. Global: 34 errores previos de import/first no configurado y 426 advertencias. |
+
+Pendiente de QA física: calendario/horas, Modal dentro de formularios, teclado, avisos/deshacer, VoiceOver/TalkBack, encabezados y el protocolo de swipe tras alternar pestañas. No se cambió detachInactiveScreens. No se publicó OTA, paquete al registro, despliegue web ni migración SQL.
+
+Los adaptadores financieros, autenticación/biometría, consultas de planes, workspace, transporte y datos offline siguen perteneciendo a las apps. Esto completa los bloques de esta fase; cualquier nueva extracción debe demostrar reutilización y conservar el estándar de su plataforma.

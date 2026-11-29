@@ -126,3 +126,7 @@ git diff --check
 ```
 
 If lint is relevant and configured in the environment, run `npm run lint`. If lint fails due to missing ESLint flat config, report that explicitly.
+
+## Platform extraction standard
+
+DarkFit is the web standard and DarkMoneyApp the mobile standard for DarkCompanyUI. Preserve their approved presentation during extraction. Shared date inputs receive the reference day and a host picker; keep the product Modal and time-zone policy in the adapter. Shared headers accept metadata/badge slots; shared feedback accepts callbacks and offsets instead of importing plan queries, synchronization state or product stores.
