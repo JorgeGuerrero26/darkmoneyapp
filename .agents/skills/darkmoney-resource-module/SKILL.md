@@ -112,6 +112,10 @@ Use `CurrencySelector` for base currency settings. When a module compares balanc
 - Do not place Supabase calls inside visual components.
 - Do not allow free-text currency base selection.
 
+## Shared family controls
+
+Before adding a control, inspect the DarkCompanyUI package API and the local product adapters. SearchableSelectSheet delegates to the native family package; keep its existing Modal host and domain callbacks in the app rather than duplicating selection/search. Edit shared sources in DarkCompanyUI, bump the affected version, regenerate consumer archives with pack:consumer and validate both the library and the consumer. Do not edit vendor archives or node_modules; device checks remain separate from automated/export checks.
+
 ## Validation
 
 Run:

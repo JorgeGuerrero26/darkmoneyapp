@@ -1,6 +1,8 @@
 # Familia Dark: mapa de reutilización y plan de migración
 
-Fecha: 2026-11-25. Estado: **fase 0 completada; implementación pendiente**.
+Inventario inicial: 2026-11-25. Cierre de implementación: 2026-11-29.
+Estado: **base compartida y starters implementados; validación física pendiente**.
+Resultado y límites: [registro de migración](DARK_FAMILY_MIGRATION_RESULT.md).
 
 ## 1. Alcance de esta entrega
 
@@ -127,7 +129,7 @@ ampliaría demasiado el piloto. La composición evita modificar todos esos hosts
 - La ruta de integración consume la versión empaquetada; no depende de alias
   apuntando a una carpeta personal fuera del repositorio.
 
-## 6. Inventario completo de UI móvil
+## 6. Inventario inicial de UI móvil (snapshot previo a la extracción)
 
 67 archivos TS/TSX, excluyendo tests. Importadores = cantidad de archivos con
 import/reexport relativo estático directo en app, components, features, hooks,
@@ -269,7 +271,7 @@ paquetes de familia; las aplicaciones conservan sus repositorios.
 - Publicar un paquete, publicar una OTA y desplegar web son pasos distintos.
   Ninguno se ejecuta como parte de este documento.
 
-## 9. Validaciones de esta entrega y de las etapas siguientes
+## 9. Validaciones de la fase 0 (registro histórico)
 
 Resultados de la inspección local:
 
@@ -294,6 +296,19 @@ activo y aplicar la [prueba de swipe en iOS](swipe-audit-2026-09-26.md): filas
 fila abierta, background y conservación de filtros. Si no se dispone del
 dispositivo, registrar la validación como pendiente.
 
-**Próxima unidad ejecutable:** etapa 1 (base reproducible y referencia de diseño).
-El siguiente cambio funcional es Select nativo y un único campo de cuentas;
-la generalización de sesión, offline y starters se valida en etapas posteriores.
+## 10. Ejecución
+
+Las etapas de base reproducible, tokens, Select, consumidores, extracción de UI,
+infraestructura pura con consumidores reales y generación de starters se
+implementaron con paquetes 0.5.0. La guía común está en
+[DarkCompanyUI](../../DarkCompanyUI/docs/APP_GUIDE.md).
+
+Se conservaron en producto las reglas financieras, esquema offline, sesión,
+perfiles, cuotas, detección bancaria y calendarios con política de fecha propia.
+Los controles sin reutilización demostrada siguen locales. Esta decisión evita
+convertir la biblioteca de familia en una dependencia del dominio de DarkMoney.
+
+La distribución actual usa paquetes versionados y hashes dentro de cada
+consumidor, sin rutas personales, publicaciones OTA ni despliegues automáticos.
+La prueba de gestos y hojas en dispositivo sigue pendiente y se registra aparte
+de TypeScript, Jest y exportaciones. Ver el [resultado](DARK_FAMILY_MIGRATION_RESULT.md).

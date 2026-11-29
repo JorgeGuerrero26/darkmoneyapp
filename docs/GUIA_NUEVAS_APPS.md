@@ -1,5 +1,7 @@
 # Guía para construir una app Dark
 
+> Referencia histórica de DarkMoney. La arquitectura común mantenida y los comandos actuales de creación/distribución viven en [DarkCompanyUI](../../DarkCompanyUI/docs/APP_GUIDE.md). Las reglas financieras y de operación particulares de DarkMoney siguen en este repositorio; no copiar su esquema completo al crear otra app.
+
 Actualizada: 2026-10-29. Copia en el repo del documento compartido «Guía para construir una app Dark»
 (https://claude.ai/artifact/W9yEMA1hfkqkKnCJfW2B9j). Si cambias una, cambia la otra.
 

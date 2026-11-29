@@ -30,6 +30,12 @@ Toda migracion nueva en `supabase/migrations/` DEBE documentarse en `DATABASE_DI
 
 Si modificas el esquema sin actualizar el diccionario, la tarea no esta completa.
 
+## Paquetes de la familia Dark
+
+- El diseño compartido y los starters se mantienen en [DarkCompanyUI](../DarkCompanyUI/), siguiendo su [guía común](../DarkCompanyUI/docs/APP_GUIDE.md). Los cálculos financieros permanecen en DarkMoneyShared.
+- Select, sus hooks de presentación y los tokens neutros se consumen como paquetes versionados. Editar las fuentes en la biblioteca, incrementar la versión afectada y ejecutar `npm run pack:consumer -- ../DarkMoneyApp native`; después instalar y validar esta app. No editar node_modules ni archivos tgz.
+- Los adaptadores locales conservan el host Modal, feedback y reglas de producto. No volver a introducir implementaciones locales de selección/búsqueda ya migradas. Verificar `node vendor/verify.mjs`, TypeScript y export móvil; registrar pruebas en teléfono por separado.
+
 ## Skills Del Repo
 
 - `.agents/skills/darkmoney-resource-module/SKILL.md`: usar al crear o migrar pantallas tipo recurso, como cuentas, movimientos, contactos, créditos, deudas, presupuestos y suscripciones.
