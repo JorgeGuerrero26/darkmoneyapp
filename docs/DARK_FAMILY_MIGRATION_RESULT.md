@@ -111,3 +111,12 @@ Estándares confirmados: **DarkFit para web y DarkMoneyApp para móvil**. La bib
 Pendiente de QA física: calendario/horas, Modal dentro de formularios, teclado, avisos/deshacer, VoiceOver/TalkBack, encabezados y el protocolo de swipe tras alternar pestañas. No se cambió detachInactiveScreens. No se publicó OTA, paquete al registro, despliegue web ni migración SQL.
 
 Los adaptadores financieros, autenticación/biometría, consultas de planes, workspace, transporte y datos offline siguen perteneciendo a las apps. Esto completa los bloques de esta fase; cualquier nueva extracción debe demostrar reutilización y conservar el estándar de su plataforma.
+
+## OTA para prueba en teléfono (2026-11-30)
+
+Publicada desde main, commit `322a800e`, al canal y rama EAS preview. Expo confirmó ambos grupos con iOS y Android:
+
+- Runtime 1.3.0: [5c426ba0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/5c426ba0-29cc-46ae-b0d5-ce1710933a1a).
+- Runtime 1.2.0: [690e8397](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/690e8397-a5cb-40a3-9cf7-b4e6b59ae78b).
+
+Pasaron las cinco pruebas del publicador y la validación del paquete de cada plataforma: pantallas principales, 32 fuentes y 63 recursos. El publicador conservó app.json en 1.3.0. No se publicaron runtimes 1.0.9/1.1.0. La instalación y las interacciones en el teléfono siguen pendientes de la comprobación del usuario.
