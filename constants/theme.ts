@@ -1,4 +1,4 @@
-import { nativeColors, nativeRadii, nativeSpacing, nativeFontSize, nativeFonts } from "@jorgeguerrero26/darkcompany-tokens/native";
+import { nativeColors, nativeRadii, nativeSpacing, nativeFontSize, nativeFonts, nativeFontWeights } from "@jorgeguerrero26/darkcompany-tokens/native";
 
 // Preserve the product's existing string-valued theme contract for presenters.
 const nativePalette: { [Key in keyof typeof nativeColors]: string } = nativeColors;
@@ -305,12 +305,7 @@ export const SHAPE = RADIUS;
 export const FONT_SIZE = nativeFontSize;
 
 // ─── Font weights ─────────────────────────────────────────────────────────────
-export const FONT_WEIGHT = {
-  regular:  "400" as const,
-  medium:   "500" as const,
-  semibold: "600" as const,
-  bold:     "700" as const,
-};
+export const FONT_WEIGHT = nativeFontWeights;
 
 // ─── Font families ────────────────────────────────────────────────────────────
 // Loaded via @expo-google-fonts in app/_layout.tsx
