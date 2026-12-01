@@ -120,3 +120,31 @@ Publicada desde main, commit `322a800e`, al canal y rama EAS preview. Expo confi
 - Runtime 1.2.0: [690e8397](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/690e8397-a5cb-40a3-9cf7-b4e6b59ae78b).
 
 Pasaron las cinco pruebas del publicador y la validación del paquete de cada plataforma: pantallas principales, 32 fuentes y 63 recursos. El publicador conservó app.json en 1.3.0. No se publicaron runtimes 1.0.9/1.1.0. La instalación y las interacciones en el teléfono siguen pendientes de la comprobación del usuario.
+
+## Contratos móviles neutrales (0.7.0, 2026-12-01)
+
+Se completaron los bloques adicionales de DarkMoneyApp conservando el estándar móvil:
+
+- SmartSuggestion y su espera pasan a feedback; la recomendación y el feedback háptico de producto se inyectan desde la app.
+- ErrorBoundary recibe onError; DismissibleNotice recibe mensaje/onDismiss. Los servicios y el significado de las notificaciones quedan locales.
+- La presentación PRO usa FeatureNoticeContent/Actions/Sheet y FeatureBadge. DarkMoney proporciona sus nombres, copy, colores, navegación y callbacks; la biblioteca no contiene permisos ni nombres de planes.
+- NetworkStatusBanner comparte únicamente presentación, animación y medición. El host conserva queries, familias bloqueadas, tiempos de aviso, logging y política offline. La altura se libera al ocultar o desmontar el aviso.
+- ContextSelector recibe opciones genéricas y un host de presentación. La app conserva Modal, roles, tipos de workspace y cambio de espacio. Se preservan IDs numéricos/string sin convertirlos.
+- useHaptics y useAfterFirstPaint comparten solo el runtime nativo. confirmPendingWrite comparte el bucle de confirmación; claves, backoff, deadlines y reconocimiento de códigos del backend siguen en DarkMoney.
+
+La biblioteca inventaría 56 módulos de presentación nativa, mantiene sus exports anteriores y refuerza las fronteras: sin imports de stores, clientes de datos o routers de producto, sin imports relativos que escapen del paquete y sin mezclar runtimes de plataforma. El starter nativo usa ErrorBoundary sin configurar logging ni servicios.
+
+Los paquetes 0.7.0 están instalados con locks y SHA-256 actualizados. DarkFit solo recibe la actualización compatible de dependencias; su UI conserva el estándar web existente.
+
+| Verificación 0.7.0 | Resultado |
+|---|---|
+| Biblioteca | TypeScript web/nativo; 43 pruebas core/tokens; 6 pruebas de generador/fronteras: pasan. |
+| DarkMoneyApp | TypeScript; 255 suites / 1.979 pruebas: pasan. Se mantiene --forceExit por los handles existentes de la suite. |
+| Nuevos contratos nativos | 10 pruebas sin providers de producto: sugerencias y limpieza de timer, recuperación de errores, copy/acciones, IDs de contexto, host, medición y limpieza de banner, hápticos y cancelación de tareas de interacción. |
+| Confirmación de guardados | Regresiones existentes de transporte ambiguo, backoff, deadline y backend en arranque: pasan; sin consultas reales ni cambios de esquema. |
+| DarkFit | TypeScript, 39 suites / 259 pruebas y build: pasan. |
+| Starters independientes | Instalación y TypeScript en ambos; build web y exports iOS/Android móviles: pasan. |
+| App móvil | Export iOS/Android y verificación de integridad de vendor: pasan. |
+| Lint | Archivos modificados sin errores ni advertencias; global conserva 34 errores previos de reglas no configuradas y 426 advertencias. |
+
+Esta fase no publica otra OTA ni modifica datos o esquema. La OTA del apartado anterior corresponde a 0.6.0. Queda pendiente QA física de sugerencias, error/reintento, aviso PRO, selector de workspace y convivencia del banner de red con los avisos; mantener el protocolo de swipe al comprobar los módulos. No se modificó detachInactiveScreens ni el gesto de las filas.
