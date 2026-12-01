@@ -1,11 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, StyleSheet, Text, View } from "react-native";
+import { NetworkStatusBanner } from "@jorgeguerrero26/darkcompany-ui-native/feedback";
+import { useEffect, useMemo, useState } from "react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { CloudOff } from "lucide-react-native";
 import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { logWarn } from "../../lib/error-logger";
-import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING, SURFACE } from "../../constants/theme";
 import {
   MIN_BLOCKED_FOR_NETWORK_WARNING,
   SLOW_AFTER_MS,
@@ -14,7 +11,6 @@ import {
   isBlockingQuery,
 } from "../../lib/slow-network-signal";
 import { isStartupComplete } from "../../lib/startup-timing";
-import { SafeBlurView } from "../ui/SafeBlurView";
 import { useUiStore } from "../../store/ui-store";
 import { useOfflineStatus } from "../../lib/offline/react";
 
@@ -28,7 +24,6 @@ function blockedQueriesNow(queryClient: ReturnType<typeof useQueryClient>) {
 
 export function OfflineBanner() {
   const { isConnected } = useNetworkStatus();
-  const insets = useSafeAreaInsets();
 
   /**
    * Solo cuentan las queries que están cargando y **todavía no tienen datos**: son las que le
@@ -100,89 +95,8 @@ export function OfflineBanner() {
   // solo queda para "tardando más de lo normal". Con el modo apagado se comporta exactamente como siempre.
   const engineReady = useOfflineStatus().availability === "ready";
   const visible = (!isConnected && !engineReady) || isSlow;
-  const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
-
-  // El aviso de confirmación comparte esta franja de arriba y se coloca debajo de la píldora.
-  const [pillHeight, setPillHeight] = useState(0);
   const setNetworkBannerHeight = useUiStore((state) => state.setNetworkBannerHeight);
-  useEffect(() => {
-    setNetworkBannerHeight(visible ? pillHeight : 0);
-  }, [visible, pillHeight, setNetworkBannerHeight]);
-
-  useEffect(() => {
-    Animated.timing(anim, {
-      toValue: visible ? 1 : 0,
-      duration: 260,
-      useNativeDriver: true,
-    }).start();
-  }, [visible, anim]);
-
-  // Flota sobre el contenido en vez de empujarlo: antes vivía en el flujo y su aparición
-  // desplazaba toda la pantalla hacia abajo, que es lo que lo hacía ver pegado con cinta.
-  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [-16, 0] });
-
-  return (
-    <View
-      pointerEvents="none"
-      style={[styles.overlay, { top: insets.top + SPACING.sm }]}
-    >
-      <Animated.View
-        onLayout={(e) => setPillHeight(e.nativeEvent.layout.height)}
-        style={[styles.pill, { opacity: anim, transform: [{ translateY }] }]}
-      >
-        <SafeBlurView
-          intensity={26}
-          tint="dark"
-          fallbackColor={SURFACE.card}
-          style={StyleSheet.absoluteFillObject}
-        />
-        <View style={styles.pillTint} />
-        {isConnected ? (
-          <ActivityIndicator size="small" color={COLORS.storm} />
-        ) : (
-          <CloudOff size={14} color={COLORS.warning} />
-        )}
-        <Text style={styles.text} numberOfLines={1}>
-          {isConnected ? "Esto está tardando más de lo normal…" : "Sin conexión"}
-        </Text>
-      </Animated.View>
-    </View>
-  );
+  return <NetworkStatusBanner visible={visible} busy={isConnected}
+    message={isConnected ? "Esto está tardando más de lo normal…" : "Sin conexión"}
+    onHeightChange={setNetworkBannerHeight} />;
 }
-
-const styles = StyleSheet.create({
-  overlay: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    alignItems: "center",
-    zIndex: 130,
-  },
-  pill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderRadius: RADIUS.full,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: SURFACE.card,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.26,
-    shadowRadius: 18,
-    elevation: 12,
-  },
-  pillTint: {
-    ...StyleSheet.absoluteFillObject,
-    // El velo existía para oscurecer el blur. Sin blur debajo sobra: la superficie ya es opaca.
-    backgroundColor: "transparent",
-  },
-  text: {
-    color: COLORS.ink,
-    fontFamily: FONT_FAMILY.body,
-    fontSize: FONT_SIZE.xs,
-  },
-});
