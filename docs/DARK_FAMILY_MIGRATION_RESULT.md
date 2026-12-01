@@ -149,3 +149,21 @@ Los paquetes 0.7.0 están instalados con locks y SHA-256 actualizados. DarkFit s
 | Lint | Archivos modificados sin errores ni advertencias; global conserva 34 errores previos de reglas no configuradas y 426 advertencias. |
 
 Esta fase no publica otra OTA ni modifica datos o esquema. La OTA del apartado anterior corresponde a 0.6.0. Queda pendiente QA física de sugerencias, error/reintento, aviso PRO, selector de workspace y convivencia del banner de red con los avisos; mantener el protocolo de swipe al comprobar los módulos. No se modificó detachInactiveScreens ni el gesto de las filas.
+
+## OTA 0.7.0 publicada (2026-12-01)
+
+Publicada desde main, commit `5c3b25d0`, en canal/rama EAS preview. Expo confirmó ambos grupos para iOS y Android:
+
+- Runtime 1.3.0: [f8a583c6](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/f8a583c6-4bec-4e5f-bbbb-11a56b8ceec6).
+- Runtime 1.2.0: [eab00cb9](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/eab00cb9-499b-48c9-ba7b-3008a2803168).
+
+Pasaron las cinco pruebas del publicador y la validación de ambas plataformas en cada export: pantallas requeridas, 32 fuentes y 63 recursos. app.json volvió intacto a 1.3.0. No se publicaron runtimes 1.0.9/1.1.0. La instalación y QA física siguen pendientes de la prueba del usuario.
+
+### Candidatos restantes de móvil
+
+- Separar la presentación numérica de [AmountDisplay](../components/ui/AmountDisplay.tsx) y [CurrencyInput](../components/ui/CurrencyInput.tsx); conservar moneda, privacidad y reglas financieras en el host.
+- Extraer el efecto visual de [SuccessGlow](../components/ui/SuccessGlow.tsx) con evento/color inyectados.
+- Revisar [DetailQuickActions](../components/ui/DetailQuickActions.tsx) y [MetricSummaryCard](../components/ui/MetricSummaryCard.tsx) para consolidarlos con los controles compartidos existentes, evitando variantes paralelas sin necesidad.
+- Depurar componentes sin consumidores internos encontrados: [Toast antiguo](../components/ui/Toast.tsx), [ResourceDetailSheet](../components/ui/ResourceDetailSheet.tsx), [OptionCardGroup](../components/ui/OptionCardGroup.tsx) y [EmptyRequirementCard](../components/ui/EmptyRequirementCard.tsx). Esta revisión no los elimina ni los incorpora a la biblioteca.
+
+La lógica de biometría, permisos, cuotas, fechas de negocio y finanzas conserva su pertenencia al producto. Estos candidatos adicionales no bloquean el uso de los starters actuales.
