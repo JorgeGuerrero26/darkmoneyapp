@@ -145,6 +145,7 @@ Los paquetes 0.7.0 están instalados con locks y SHA-256 actualizados. DarkFit s
 | DarkFit | TypeScript, 39 suites / 259 pruebas y build: pasan. |
 | Starters independientes | Instalación y TypeScript en ambos; build web y exports iOS/Android móviles: pasan. |
 | App móvil | Export iOS/Android y verificación de integridad de vendor: pasan. |
+| Regresiones adicionales de CI | 66 pruebas offline con PostgreSQL local y SQLite en memoria; 5 pruebas del publicador OTA: pasan. |
 | Lint | Archivos modificados sin errores ni advertencias; global conserva 34 errores previos de reglas no configuradas y 426 advertencias. |
 
 Esta fase no publica otra OTA ni modifica datos o esquema. La OTA del apartado anterior corresponde a 0.6.0. Queda pendiente QA física de sugerencias, error/reintento, aviso PRO, selector de workspace y convivencia del banner de red con los avisos; mantener el protocolo de swipe al comprobar los módulos. No se modificó detachInactiveScreens ni el gesto de las filas.
