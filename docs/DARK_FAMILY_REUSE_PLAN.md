@@ -129,7 +129,9 @@ ampliaría demasiado el piloto. La composición evita modificar todos esos hosts
 - La ruta de integración consume la versión empaquetada; no depende de alias
   apuntando a una carpeta personal fuera del repositorio.
 
-## 6. Inventario inicial de UI móvil (snapshot previo a la extracción)
+## 6. Inventario inicial de UI móvil
+
+Los recuentos son históricos. La revisión de alcance y las decisiones finales están en la [auditoría de cierre](DARK_FAMILY_FINAL_AUDIT.md).
 
 67 archivos TS/TSX, excluyendo tests. Importadores = cantidad de archivos con
 import/reexport relativo estático directo en app, components, features, hooks,
@@ -164,9 +166,9 @@ pendiente de diseño/API. **Fechas: después:** revisar contrato y zona horaria.
 | [DateTimeSheet.tsx](../components/ui/DateTimeSheet.tsx) | 2 | Fechas: después | Fecha y hora de movimientos; mantener paridad de guardado. |
 | [DetailActionBar.tsx](../components/ui/DetailActionBar.tsx) | 14 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
 | [DetailFieldRow.tsx](../components/ui/DetailFieldRow.tsx) | 17 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
-| [DetailQuickActions.tsx](../components/ui/DetailQuickActions.tsx) | 1 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
+| `DetailQuickActions.tsx` | 1 | Retirado | Sin consumidores alcanzables desde la app actual. |
 | [DetailTabs.tsx](../components/ui/DetailTabs.tsx) | 4 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
-| [EmptyRequirementCard.tsx](../components/ui/EmptyRequirementCard.tsx) | 0 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. Uso real pendiente de confirmar. |
+| `EmptyRequirementCard.tsx` | 0 | Retirado | Sin consumidores alcanzables desde la app actual. |
 | [EmptyState.tsx](../components/ui/EmptyState.tsx) | 2 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
 | [EntityActionSheet.tsx](../components/ui/EntityActionSheet.tsx) | 21 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
 | [ErrorBoundary.tsx](../components/ui/ErrorBoundary.tsx) | 30 | Producto/adaptador | Logging propio; separar renderer y callback de reporte. |
@@ -180,10 +182,10 @@ pendiente de diseño/API. **Fechas: después:** revisar contrato y zona horaria.
 | [InlineFormSheet.tsx](../components/ui/InlineFormSheet.tsx) | 10 | Soporte local | Preservar teclado y presentación sobre el mismo Modal. |
 | [Input.tsx](../components/ui/Input.tsx) | 14 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
 | [MetricSummaryBar.tsx](../components/ui/MetricSummaryBar.tsx) | 13 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
-| [MetricSummaryCard.tsx](../components/ui/MetricSummaryCard.tsx) | 0 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. Uso real pendiente de confirmar. |
+| `MetricSummaryCard.tsx` | 0 | Retirado | Sin consumidores alcanzables desde la app actual. |
 | [NotificationReasonBanner.tsx](../components/ui/NotificationReasonBanner.tsx) | 4 | Producto/adaptador | Semántica y navegación contextual de notificaciones. |
 | [OfflineNotice.tsx](../components/ui/OfflineNotice.tsx) | 5 | Producto/adaptador | Consulta conectividad; separar estado y vista. |
-| [OptionCardGroup.tsx](../components/ui/OptionCardGroup.tsx) | 0 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. Uso real pendiente de confirmar. |
+| `OptionCardGroup.tsx` | 0 | Retirado | Sin consumidores alcanzables desde la app actual. |
 | [PendingSyncMeta.tsx](../components/ui/PendingSyncMeta.tsx) | 9 | Producto/adaptador | Texto y contrato de sincronización de recursos. |
 | [PillSelector.tsx](../components/ui/PillSelector.tsx) | 11 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
 | [PlanStatusBadge.tsx](../components/ui/PlanStatusBadge.tsx) | 1 | Producto/adaptador | Auth y query de entitlement del producto. |
@@ -191,7 +193,7 @@ pendiente de diseño/API. **Fechas: después:** revisar contrato y zona horaria.
 | [ProgressBar.tsx](../components/ui/ProgressBar.tsx) | 5 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
 | [ResourceCard.tsx](../components/ui/ResourceCard.tsx) | 17 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
 | [ResourceContextNote.tsx](../components/ui/ResourceContextNote.tsx) | 9 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
-| [ResourceDetailSheet.tsx](../components/ui/ResourceDetailSheet.tsx) | 0 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. Uso real pendiente de confirmar. |
+| `ResourceDetailSheet.tsx` | 0 | Retirado | Sin consumidores alcanzables desde la app actual. |
 | [ResourceModuleTemplate.tsx](../components/ui/ResourceModuleTemplate.tsx) | 24 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
 | [ResourceSectionList.tsx](../components/ui/ResourceSectionList.tsx) | 24 | Candidato posterior | Requiere useGestureRefresh, margen de tab y ámbito de swipe. |
 | [RingChart.tsx](../components/ui/RingChart.tsx) | 3 | Candidato posterior | Confirmar diseño de familia, API y variantes antes de extraer. |
@@ -207,7 +209,7 @@ pendiente de diseño/API. **Fechas: después:** revisar contrato y zona horaria.
 | [SwipeRowScope.tsx](../components/ui/SwipeRowScope.tsx) | 2 | Candidato posterior | Extraer junto al swipe/lista, nunca aisladamente. |
 | [TextField.tsx](../components/ui/TextField.tsx) | 34 | Soporte local | Depende de FormFeedback y sus utilidades de aplicación. |
 | [TimePickerInput.tsx](../components/ui/TimePickerInput.tsx) | 0 | Fechas: después | Revisar consumidores y diseño antes de compartir. Uso real pendiente de confirmar. |
-| [Toast.tsx](../components/ui/Toast.tsx) | 0 | Producto/adaptador | Store/config de aplicación; cero importadores directos no prueba desuso. Uso real pendiente de confirmar. |
+| `Toast.tsx` | 0 | Retirado | Sin consumidores alcanzables desde la app actual. |
 | [UndoBanner.tsx](../components/ui/UndoBanner.tsx) | 8 | Producto/adaptador | Depende de hooks/useToast y config. |
 | [useDismissibleSheet.ts](../components/ui/useDismissibleSheet.ts) | 10 | Soporte local | Conservar animación, desmontaje y cierre; soporte del host. |
 

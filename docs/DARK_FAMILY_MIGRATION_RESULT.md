@@ -159,11 +159,6 @@ Publicada desde main, commit `5c3b25d0`, en canal/rama EAS preview. Expo confirm
 
 Pasaron las cinco pruebas del publicador y la validación de ambas plataformas en cada export: pantallas requeridas, 32 fuentes y 63 recursos. app.json volvió intacto a 1.3.0. No se publicaron runtimes 1.0.9/1.1.0. La instalación y QA física siguen pendientes de la prueba del usuario.
 
-### Candidatos restantes de móvil
+## Cierre de modularización móvil
 
-- Separar la presentación numérica de [AmountDisplay](../components/ui/AmountDisplay.tsx) y [CurrencyInput](../components/ui/CurrencyInput.tsx); conservar moneda, privacidad y reglas financieras en el host.
-- Extraer el efecto visual de [SuccessGlow](../components/ui/SuccessGlow.tsx) con evento/color inyectados.
-- Revisar [DetailQuickActions](../components/ui/DetailQuickActions.tsx) y [MetricSummaryCard](../components/ui/MetricSummaryCard.tsx) para consolidarlos con los controles compartidos existentes, evitando variantes paralelas sin necesidad.
-- Depurar componentes sin consumidores internos encontrados: [Toast antiguo](../components/ui/Toast.tsx), [ResourceDetailSheet](../components/ui/ResourceDetailSheet.tsx), [OptionCardGroup](../components/ui/OptionCardGroup.tsx) y [EmptyRequirementCard](../components/ui/EmptyRequirementCard.tsx). Esta revisión no los elimina ni los incorpora a la biblioteca.
-
-La lógica de biometría, permisos, cuotas, fechas de negocio y finanzas conserva su pertenencia al producto. Estos candidatos adicionales no bloquean el uso de los starters actuales.
+El [inventario de cierre](DARK_FAMILY_FINAL_AUDIT.md) registra la disposición de los candidatos restantes, la validación y la QA física. La distribución usa Core/Web 0.8.0, Native 0.8.1 y Tokens 0.7.0. Los paquetes se instalaron desde archivos versionados generados por la biblioteca.
