@@ -18,3 +18,12 @@ El usuario reportó aproximadamente 15 minutos con cambios pendientes y después
 ## Verificación
 
 Las pruebas nuevas simulan espera de sesión sin fetch, límites de lectura/escritura, error del backend, reserva lenta, llegada de escrituras durante la reposición y reintento con los mismos IDs. Pasaron 38 pruebas dirigidas, la suite general (258 suites / 1.990 pruebas), las 66 pruebas offline con SQLite/PostgreSQL local, TypeScript, lint de los archivos modificados y las 5 pruebas del publicador OTA. La prueba física y la entrega efectiva durante una caída de conexión siguen siendo comprobaciones separadas.
+
+## Publicación
+
+Corrección `d0c4a172` publicada desde main al canal/rama preview para iOS y Android:
+
+- [Runtime 1.3.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/78e7fcbb-359f-4c76-9e73-2355d6fb05ef).
+- [Runtime 1.2.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/9f948535-2f47-4126-af49-8bd1560902b8).
+
+Expo confirmó ambos grupos. El publicador verificó rutas, fuentes y recursos de cada plataforma y restauró app.json a 1.3.0. Sigue pendiente confirmar la instalación y el comportamiento en el teléfono.
