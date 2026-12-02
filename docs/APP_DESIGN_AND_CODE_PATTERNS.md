@@ -149,7 +149,6 @@ Componente base disponible:
 | Componente | Ubicacion | Uso |
 |---|---|---|
 | `ResourceCard` | `components/ui/ResourceCard.tsx` | Card estandar para entidades/list items con leading, title, subtitle, meta, trailing, acciones y estado seleccionado/archivado |
-| `MetricSummaryCard` | `components/ui/MetricSummaryCard.tsx` | Card de metrica principal con label, valor destacado y selector opcional |
 
 ## Patron de filtros
 
@@ -164,7 +163,6 @@ Componentes base disponibles:
 | Componente | Ubicacion | Uso |
 |---|---|---|
 | `PillSelector` | `components/ui/PillSelector.tsx` | Selector horizontal de opciones cortas con estado controlado |
-| `OptionCardGroup` | `components/ui/OptionCardGroup.tsx` | Grupo de cards seleccionables para opciones con titulo, descripcion e icono opcional |
 | `CurrencySelector` | `components/ui/CurrencySelector.tsx` | Selector controlado de moneda soportada; no permite texto libre |
 
 ## Patron de formularios
@@ -190,7 +188,6 @@ Componentes base disponibles:
 | Componente | Ubicacion | Uso |
 |---|---|---|
 | `FormSheetScaffold` | `components/ui/FormSheetScaffold.tsx` | Estructura generica de bottom sheet para formularios con header, scroll y acciones |
-| `EmptyRequirementCard` | `components/ui/EmptyRequirementCard.tsx` | Card para requisitos faltantes antes de crear una entidad, por ejemplo contactos o cuentas |
 
 ## Patron de modales y sheets
 

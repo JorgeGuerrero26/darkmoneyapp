@@ -264,27 +264,6 @@ export const dashboardSimpleStyles = StyleSheet.create({
   heroFlowAmt: { fontFamily: FONT_FAMILY.bodySemibold, fontSize: FONT_SIZE.md },
   heroSep: { width: 0.5, height: 44, backgroundColor: SURFACE.separator, marginHorizontal: SPACING.lg },
 
-  // KPI row
-  kpiRow: { flexDirection: "row", gap: SPACING.sm },
-  kpiCard: {
-    flex: 1,
-    backgroundColor: SURFACE.card,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.md,
-    gap: 3,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: SURFACE.cardBorder,
-    ...ELEVATION[2],
-  },
-  kpiAccent: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  kpiLabel: { fontFamily: FONT_FAMILY.bodyMedium, fontSize: 10, color: COLORS.storm, letterSpacing: 0.2 },
-  kpiValue: { fontFamily: FONT_FAMILY.heading, fontSize: FONT_SIZE.sm },
-  kpiChange: { fontFamily: FONT_FAMILY.bodyMedium, fontSize: 9 },
-  kpiChangePlaceholder: { fontFamily: FONT_FAMILY.body, fontSize: 9 },
-
   // Chart
   chartRow: {
     flexDirection: "row",
