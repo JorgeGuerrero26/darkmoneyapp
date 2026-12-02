@@ -1,0 +1,76 @@
+import { SyncEngine } from "../sync-engine";
+import { countOutbox, enqueueOp, listSendable } from "../outbox";
+import { createTestDriver } from "./helpers/node-sqlite-driver";
+import type { PushResult, SyncTransport } from "../sync-types";
+
+const NOW = Date.parse("2026-12-01T12:00:00Z");
+function transport(): jest.Mocked<SyncTransport> {
+  return {
+    reserveIds: jest.fn<ReturnType<SyncTransport["reserveIds"]>, Parameters<SyncTransport["reserveIds"]>>(async () => []),
+    pullChanges: jest.fn<ReturnType<SyncTransport["pullChanges"]>, Parameters<SyncTransport["pullChanges"]>>(async (_ws, cursors, tables) => ({
+      server_time: new Date(NOW).toISOString(),
+      tables: Object.fromEntries(tables.map((table) => [table, { rows: [], has_more: false, next: cursors[table] }])),
+    })),
+    liveIds: jest.fn<ReturnType<SyncTransport["liveIds"]>, Parameters<SyncTransport["liveIds"]>>(async () => ({})),
+    pushBatch: jest.fn<ReturnType<SyncTransport["pushBatch"]>, Parameters<SyncTransport["pushBatch"]>>(async (ops) => ops.map<PushResult>((op) => ({ op_id: op.op_id, status: "noop" }))),
+  };
+}
+const enqueue = (db: ReturnType<typeof createTestDriver>, id: number) => enqueueOp(db, {
+  workspaceId: 1, table: "movements", kind: "insert", rowId: id, fields: { description: `local-${id}` }, now: new Date(NOW).toISOString(),
+});
+async function until(predicate: () => boolean) {
+  for (let attempt = 0; attempt < 200 && !predicate(); attempt++) await new Promise((resolve) => setTimeout(resolve, 1));
+  expect(predicate()).toBe(true);
+}
+
+it("delivers pending rows before a slow background ID reservation", async () => {
+  const db = createTestDriver(); const rpc = transport();
+  const engine = new SyncEngine({ db, transport: rpc, now: () => NOW });
+  await engine.start(); await enqueue(db, 1); await enqueue(db, 2);
+  let release!: (ids: number[]) => void;
+  rpc.reserveIds.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  const cycle = engine.syncNow(1);
+  try {
+    await until(() => rpc.reserveIds.mock.calls.length > 0);
+    expect(rpc.pushBatch).toHaveBeenCalledTimes(1);
+    expect(await countOutbox(db)).toBe(0);
+  } finally { release([]); await cycle; await db.close(); }
+});
+
+it("does not multiply a transport failure across every ID pool", async () => {
+  const db = createTestDriver(); const rpc = transport();
+  rpc.reserveIds.mockRejectedValue(new Error("Network request failed"));
+  const engine = new SyncEngine({ db, transport: rpc });
+  await engine.syncNow(1);
+  expect(rpc.reserveIds).toHaveBeenCalledTimes(1);
+  await db.close();
+});
+
+it("yields ID replenishment when a new write arrives", async () => {
+  const db = createTestDriver(); const rpc = transport();
+  rpc.reserveIds.mockImplementationOnce(async () => { await enqueue(db, 1); return []; });
+  const engine = new SyncEngine({ db, transport: rpc });
+  await engine.syncNow(1);
+  expect(rpc.reserveIds).toHaveBeenCalledTimes(1);
+  expect(await countOutbox(db)).toBe(1);
+  await db.close();
+});
+
+it("retains the original operation IDs when a timed-out batch is retried", async () => {
+  const db = createTestDriver(); const rpc = transport(); let clock = NOW;
+  const engine = new SyncEngine({ db, transport: rpc, now: () => clock });
+  await engine.start(); await enqueue(db, 1); await enqueue(db, 2);
+  rpc.pushBatch.mockRejectedValueOnce(new Error("timeout before response"));
+  const first = await engine.syncNow(1);
+  expect(first.retried).toBe(2);
+  expect(await countOutbox(db)).toBe(2);
+  expect(rpc.reserveIds).not.toHaveBeenCalled();
+  clock += 5001;
+  const pending = await listSendable(db, 1, 100, new Date(clock).toISOString());
+  expect(pending.map((op) => op.status)).toEqual(["pending", "pending"]);
+  const second = await engine.syncNow(1);
+  expect(second.applied).toBe(2);
+  expect(rpc.pushBatch.mock.calls[1][0].map((op) => op.op_id)).toEqual(rpc.pushBatch.mock.calls[0][0].map((op) => op.op_id));
+  expect(await countOutbox(db)).toBe(0);
+  await db.close();
+});

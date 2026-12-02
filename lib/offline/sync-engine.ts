@@ -1,6 +1,7 @@
 import {
   addInbox,
   completeOp,
+  countOutbox,
   listSendable,
   markSending,
   pendingRowIds,
@@ -139,7 +140,6 @@ export class SyncEngine {
       error: null,
     };
     try {
-      await this.refillPool(workspaceId);
       try {
         await this.push(workspaceId, report);
       } catch (error) {
@@ -149,6 +149,9 @@ export class SyncEngine {
       await this.pull(workspaceId, report);
       await this.pullSubscriptionHistory(workspaceId, report);
       await this.reconcileDeletions(workspaceId, report, forceReconcile);
+      // Pending rows already own their IDs. Replenishing unused IDs is background
+      // work and must not delay delivery of what the user just saved.
+      await this.refillPool(workspaceId);
     } catch (error) {
       report.error = error instanceof Error ? error.message : String(error);
     }
@@ -160,13 +163,20 @@ export class SyncEngine {
   private async refillPool(workspaceId: number): Promise<void> {
     // `obligation_events`: tabla de solo envío (pagos de deudas), no es un recurso editable pero necesita sus IDs reservados.
     for (const table of ["movements", ...WRITABLE_RESOURCE_TABLES, "obligation_events"]) {
+      // A new write can arrive while this cycle is downloading/refilling.
+      // Yield so the next cycle can send it before making more reserve requests.
+      if (await countOutbox(this.db, workspaceId) > 0) return;
       const wanted = idsToReserve(await poolSize(this.db, workspaceId, table));
       if (wanted === 0) continue;
       try {
         const ids = await this.transport.reserveIds(workspaceId, table, wanted);
         await addPoolIds(this.db, workspaceId, table, ids);
-      } catch {
-        // Sin red no se puede reponer; no frena el envío. Nunca pedir IDs de historiales readonly.
+      } catch (error) {
+        // A transport failure can affect every table: do not multiply the wait
+        // by the number of pools. A definitive table rejection may be skipped.
+        const code = typeof (error as { code?: unknown })?.code === "string"
+          ? (error as { code: string }).code : "";
+        if (!code || /^(08|40|53|57|PGRST00[123])/.test(code)) return;
       }
     }
   }

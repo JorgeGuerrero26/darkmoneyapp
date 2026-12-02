@@ -1,4 +1,5 @@
 import { supabase } from "../supabase";
+import { resolveFetchTimeoutMs } from "../fetch-timeout-budget";
 import type { PullCursor, PullResponse, PushOp, PushResult, SyncTransport, SubscriptionOccurrencePull } from "./sync-types";
 
 /**
@@ -8,13 +9,32 @@ import type { PullCursor, PullResponse, PushOp, PushResult, SyncTransport, Subsc
  */
 async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
   if (!supabase) throw new Error("Supabase no está configurado.");
-  const { data, error } = await supabase.rpc(name, args);
-  if (error) {
-    const wrapped = new Error(error.message || `Falló ${name}`);
-    (wrapped as Error & { code?: string }).code = error.code;
-    throw wrapped;
+  // supabase-js resolves/refreshes the session BEFORE invoking the configured fetch.
+  // Bound the whole operation, including that wait, and abort a late request too.
+  const controller = new AbortController();
+  const deadline = resolveFetchTimeoutMs(`/rest/v1/rpc/${name}`, "POST");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(Object.assign(new Error(`Timeout (${deadline}ms) at offline:${name}`), {
+        name: "TimeoutError", label: `offline:${name}`, timeoutMs: deadline,
+      }));
+    }, deadline);
+  });
+  try {
+    const request = supabase.rpc(name, args).abortSignal(controller.signal);
+    const { data, error } = await Promise.race([Promise.resolve(request), expired]);
+    if (error) {
+      const wrapped = new Error(error.message || `Falló ${name}`);
+      (wrapped as Error & { code?: string }).code = error.code;
+      throw wrapped;
+    }
+    return data as T;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    controller.abort();
   }
-  return data as T;
 }
 
 export const supabaseSyncTransport: SyncTransport = {
