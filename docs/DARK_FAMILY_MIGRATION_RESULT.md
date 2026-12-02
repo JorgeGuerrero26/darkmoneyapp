@@ -162,3 +162,12 @@ Pasaron las cinco pruebas del publicador y la validación de ambas plataformas e
 ## Cierre de modularización móvil
 
 El [inventario de cierre](DARK_FAMILY_FINAL_AUDIT.md) registra la disposición de los candidatos restantes, la validación y la QA física. La distribución usa Core/Web 0.8.0, Native 0.8.1 y Tokens 0.7.0. Los paquetes se instalaron desde archivos versionados generados por la biblioteca.
+
+### OTA de la modularización móvil (2026-12-01)
+
+Publicada desde `main`, commit `a5342fd8`, al canal y rama `preview`. Expo confirmó iOS y Android en ambos runtimes.
+
+- [Runtime 1.3.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/f364739f-7b76-4c81-98b3-ee111321adbc)
+- [Runtime 1.2.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/f6cb30cf-0056-47f2-9c3e-903254eb739f)
+
+Pasaron las cinco pruebas del publicador y la validación de rutas requeridas, 32 fuentes y 63 recursos por plataforma y runtime. El SHA-256 de `app.json` coincidió antes y después de publicar. La instalación y la validación en dispositivos físicos siguen pendientes.
