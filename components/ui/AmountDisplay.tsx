@@ -1,5 +1,6 @@
-import { StyleSheet, Text, type StyleProp, type TextStyle } from "react-native";
-import { COLORS, FONT_FAMILY, FONT_SIZE, FONT_WEIGHT } from "../../constants/theme";
+import type { StyleProp, TextStyle } from "react-native";
+import { NumericText } from "@jorgeguerrero26/darkcompany-ui-native/controls/NumericText";
+import { COLORS } from "../../constants/theme";
 import type { MovementType } from "../../types/domain";
 import {
   movementDisplayAmount,
@@ -109,65 +110,9 @@ export function AmountDisplay({
   if (colorOverride) color = colorOverride;
   if (prefixOverride !== undefined) prefix = prefixOverride;
 
-  const fontSize = SIZE_PX[size];
+  const value = useUiStore.getState().privacyMode
+    ? maskedCurrencyLabel(currencyCode)
+    : formatCurrencyParts(displayAmount, currencyCode);
 
-  // Modo privacidad: la cifra es "S/ ••••" y no hay nada que jerarquizar.
-  if (useUiStore.getState().privacyMode) {
-    return (
-      <Text style={[styles.base, { fontSize, color }, style]}>
-        {maskedCurrencyLabel(currencyCode)}
-      </Text>
-    );
-  }
-
-  const { symbol, integer, fraction } = formatCurrencyParts(displayAmount, currencyCode);
-
-  if (flat) {
-    const quietSize = Math.round(fontSize * 0.5);
-    return (
-      <Text style={[styles.base, { fontSize, color }, style]}>
-        {prefix ? <Text style={[styles.quiet, { fontSize: quietSize }]}>{prefix} </Text> : null}
-        <Text style={[styles.quiet, { fontSize: quietSize }]}>{symbol} </Text>
-        <Text style={[styles.integer, { letterSpacing: -0.03 * fontSize }]}>{integer}{fraction}</Text>
-      </Text>
-    );
-  }
-
-  return (
-    <Text style={[styles.base, { fontSize, color }, style]}>
-      {/* El signo va a tamaño completo a propósito: es información, no puntuación. */}
-      {prefix ? <Text style={styles.sign}>{prefix}</Text> : null}
-      {/* 43 % y peso medio: sabes en qué moneda estás sin que la moneda compita. */}
-      <Text style={[styles.symbol, { fontSize: Math.round(fontSize * 0.43) }]}>{symbol} </Text>
-      {/* Lo único a tamaño completo. El tracking negativo aprieta la cifra en columna. */}
-      <Text style={[styles.integer, { letterSpacing: -0.035 * fontSize }]}>{integer}</Text>
-      {/* 48 % y tinta al 55 %: presentes para la exactitud, invisibles para el vistazo. */}
-      {fraction ? (
-        <Text style={[styles.fraction, { fontSize: Math.round(fontSize * 0.48), color: color + "8C" }]}>
-          {fraction}
-        </Text>
-      ) : null}
-    </Text>
-  );
+  return <NumericText value={value} prefix={prefix} size={size} style={style} color={color} flat={flat} />;
 }
-
-const SIZE_PX: Record<NonNullable<Props["size"]>, number> = {
-  sm: FONT_SIZE.sm,
-  md: FONT_SIZE.md,
-  lg: FONT_SIZE.lg,
-  xl: FONT_SIZE.xxl,
-  display: FONT_SIZE.display,
-};
-
-const styles = StyleSheet.create({
-  base: {
-    fontFamily: FONT_FAMILY.heading,
-    fontWeight: FONT_WEIGHT.semibold,
-  },
-  sign:    { fontFamily: FONT_FAMILY.heading },
-  symbol:  { fontFamily: FONT_FAMILY.headingMedium, color: COLORS.storm },
-  /** Signo y símbolo de la variante `flat`: dicen qué es la cifra, no son la cifra. */
-  quiet:   { fontFamily: FONT_FAMILY.headingMedium, color: COLORS.storm },
-  integer: { fontFamily: FONT_FAMILY.heading },
-  fraction:{ fontFamily: FONT_FAMILY.heading },
-});

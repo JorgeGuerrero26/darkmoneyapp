@@ -1,6 +1,7 @@
+import { DismissibleSheetSurface } from "@jorgeguerrero26/darkcompany-ui-native/controls/DismissibleSheetSurface";
 import type { ReactNode } from "react";
 import { useMemo } from "react";
-import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -130,9 +131,13 @@ export function DayMovementsSheet({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Animated.View style={[styles.overlay, backdropStyle]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <Animated.View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, SPACING.lg) }, sheetStyle]}>
+      <DismissibleSheetSurface
+        onClose={onClose}
+        backdropContainerStyle={styles.overlay}
+        backdropStyle={backdropStyle}
+        panelStyle={[styles.sheet, { paddingBottom: Math.max(insets.bottom, SPACING.lg) }]}
+        sheetStyle={sheetStyle}
+      >
           <View style={styles.sheetGrab} {...panHandlers}>
             <View style={styles.handle} />
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={12}>
@@ -205,8 +210,7 @@ export function DayMovementsSheet({
             <Text style={styles.footerHint}>{L.footerHint}</Text>
             </>}
           </ScrollView>
-        </Animated.View>
-      </Animated.View>
+      </DismissibleSheetSurface>
     </Modal>
   );
 }

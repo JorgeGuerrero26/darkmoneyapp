@@ -29,8 +29,8 @@ describe("BiometricLock", () => {
   });
 
   it("muestra progreso y feedback cuando la autenticación no tiene éxito", () => {
-    expect(source).toContain('loading={isAuthenticating}');
-    expect(source).toContain('loadingLabel="Verificando…"');
+    expect(source).toContain('busy={isAuthenticating}');
+    expect(source).toContain('busyLabel="Verificando…"');
     expect(source).toContain('logWarn("biometric_lock", "authentication rejected"');
     expect(source).toContain("setAuthenticationError(");
   });

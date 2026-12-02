@@ -6,14 +6,14 @@
       "sha256": "1289420e1b3a900fa4e01b4504983c6ec59bb3b3e905ae1fa1df7a0dbeb2af6a"
     },
     "@jorgeguerrero26/darkcompany-core": {
-      "version": "0.7.0",
-      "file": "jorgeguerrero26-darkcompany-core-0.7.0.tgz",
-      "sha256": "9388fb47adb36adb1b02f1165ac932bfeef87584493abb204c3f264b7719a3d1"
+      "version": "0.8.0",
+      "file": "jorgeguerrero26-darkcompany-core-0.8.0.tgz",
+      "sha256": "cd5ca58319aa474eaf16d23d9b423651799f9d0451cf9d47d69000a9526f0fa8"
     },
     "@jorgeguerrero26/darkcompany-ui-native": {
-      "version": "0.7.0",
-      "file": "jorgeguerrero26-darkcompany-ui-native-0.7.0.tgz",
-      "sha256": "28a92d7c85de7610a33b327b06346cd62b600ef23b5107ad7637e0fe5fe1add0"
+      "version": "0.8.1",
+      "file": "jorgeguerrero26-darkcompany-ui-native-0.8.1.tgz",
+      "sha256": "28baa7e54a8f1385020eb6fdce29d131d37600ff0c4179235880f8c98522aead"
     }
   }
 }

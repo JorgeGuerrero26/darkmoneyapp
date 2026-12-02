@@ -1,10 +1,14 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text } from "react-native";
+import { ChoiceGrid } from "@jorgeguerrero26/darkcompany-ui-native/controls/ChoiceGrid";
 
 import { BottomSheet } from "../../../components/ui/BottomSheet";
 import { Button } from "../../../components/ui/Button";
-import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING, SURFACE } from "../../../constants/theme";
+import { COLORS, FONT_FAMILY, FONT_SIZE, SPACING } from "../../../constants/theme";
 
-const DAYS = Array.from({ length: 31 }, (_, index) => index + 1);
+const DAYS = Array.from({ length: 31 }, (_, index) => {
+  const value = index + 1;
+  return { value, label: String(value), accessibilityLabel: `Día ${value}` };
+});
 
 type Props = {
   visible: boolean;
@@ -28,28 +32,7 @@ type Props = {
 export function DayOfMonthSheet({ visible, title, value, onChange, onClose }: Props) {
   return (
     <BottomSheet visible={visible} onClose={onClose} title={title}>
-      <View style={styles.grid}>
-        {DAYS.map((day) => {
-          const selected = value === day;
-          return (
-            <Pressable
-              key={day}
-              onPress={() => onChange(day)}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              accessibilityLabel={`Día ${day}`}
-              style={[styles.cell, selected && styles.cellSelected]}
-            >
-              <Text
-                style={[styles.cellLabel, selected && styles.cellLabelSelected]}
-                maxFontSizeMultiplier={1.3}
-              >
-                {day}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <ChoiceGrid options={DAYS} value={value} onChange={onChange} />
 
       <Text style={styles.hint} maxFontSizeMultiplier={1.4}>
         Se repite este día cada mes. Si el mes no lo tiene, cae en el último día.
@@ -61,35 +44,6 @@ export function DayOfMonthSheet({ visible, title, value, onChange, onClose }: Pr
 }
 
 const styles = StyleSheet.create({
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: SPACING.xs,
-    justifyContent: "flex-start",
-  },
-  cell: {
-    width: 44,
-    height: 40,
-    borderRadius: RADIUS.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: SURFACE.input,
-    borderWidth: 1,
-    borderColor: SURFACE.inputBorder,
-  },
-  cellSelected: {
-    backgroundColor: COLORS.action,
-    borderColor: COLORS.action,
-  },
-  cellLabel: {
-    fontFamily: FONT_FAMILY.bodyMedium,
-    fontSize: FONT_SIZE.sm,
-    color: COLORS.fog,
-  },
-  cellLabelSelected: {
-    color: COLORS.actionText,
-    fontFamily: FONT_FAMILY.bodySemibold,
-  },
   hint: {
     marginTop: SPACING.md,
     marginBottom: SPACING.md,

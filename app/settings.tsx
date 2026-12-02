@@ -1,8 +1,9 @@
+import { ChoiceRow } from "@jorgeguerrero26/darkcompany-ui-native/controls/ChoiceRow";
+import { SettingsGroup, SettingsRow } from "@jorgeguerrero26/darkcompany-ui-native/controls/SettingsRow";
 import { FormFeedbackProvider, FormSubmitBar } from "../components/ui/FormFeedback";
 import { requiredField } from "../lib/form-field-rules";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from "react-native";
 import Constants from "expo-constants";
@@ -11,7 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
 import * as Clipboard from "expo-clipboard";
-import { Check, ChevronRight, Fingerprint } from "lucide-react-native";
+import { Fingerprint } from "lucide-react-native";
 
 import { useAuth } from "../lib/auth-context";
 import { useWorkspace, useWorkspaceListStore } from "../lib/workspace-context";
@@ -59,72 +60,6 @@ const ROLE_OPTIONS: { label: string; value: Exclude<WorkspaceRole, "owner"> }[] 
   { label: "Miembro", value: "member" },
   { label: "Lector", value: "viewer" },
 ];
-
-/**
- * Un grupo de ajustes: fondo y borde UNA vez, no una tarjeta por cada dos interruptores.
- *
- * Cinco `Card` apiladas hacían que la pantalla se leyera como cinco bloques sueltos en vez de
- * un índice. El grupo dibuja la caja; las filas de dentro se separan con una línea fina.
- */
-function SettingsGroup({ children }: { children: ReactNode }) {
-  return <View style={styles.group}>{children}</View>;
-}
-
-/**
- * La fila de ajuste: 56 px de alto **propios**.
- *
- * El alto lo pone la fila, no el texto que lleve dentro. Antes lo daba el subtítulo, así que
- * al quitar los subtítulos que no cambiaban ninguna decisión los tres interruptores de
- * Notificaciones salieron pegados uno encima de otro.
- */
-function SettingsRow({
-  label,
-  support,
-  value,
-  valueColor,
-  leading,
-  trailing,
-  onPress,
-  last,
-}: {
-  label: string;
-  support?: string;
-  value?: string;
-  valueColor?: string;
-  leading?: ReactNode;
-  trailing?: ReactNode;
-  onPress?: () => void;
-  last?: boolean;
-}) {
-  const body = (
-    <>
-      {leading}
-      <View style={styles.rowCopy}>
-        <Text style={styles.rowLabel}>{label}</Text>
-        {support ? (
-          <Text style={styles.rowSupport} numberOfLines={2}>
-            {support}
-          </Text>
-        ) : null}
-      </View>
-      {value ? <Text style={[styles.rowValue, valueColor ? { color: valueColor } : null]}>{value}</Text> : null}
-      {trailing}
-      {onPress ? <ChevronRight size={16} color={COLORS.storm} /> : null}
-    </>
-  );
-
-  return (
-    <View style={[styles.row, !last && styles.rowDivided]}>
-      {onPress ? (
-        <TouchableOpacity style={styles.rowTouch} onPress={onPress} activeOpacity={0.72}>
-          {body}
-        </TouchableOpacity>
-      ) : (
-        <View style={styles.rowTouch}>{body}</View>
-      )}
-    </View>
-  );
-}
 
 function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -638,27 +573,20 @@ function SettingsScreen() {
         title="Moneda base"
         snapHeight={0.6}
       >
-        {SUPPORTED_CURRENCIES.map((currency) => {
-          const active = currency.code === baseCurrencyCode;
-          return (
-            <TouchableOpacity
-              key={currency.code}
-              style={styles.sheetOption}
-              onPress={() => {
-                setCurrencySheetOpen(false);
-                void handleBaseCurrencyChange(currency.code);
-              }}
-              activeOpacity={0.82}
-            >
-              <View style={styles.rowCopy}>
-                <Text style={[styles.rowLabel, active && styles.sheetOptionActive]}>{currency.code}</Text>
-                <Text style={styles.rowSupport}>{currency.name}</Text>
-              </View>
-              {active ? <Check size={16} color={COLORS.ink} /> : null}
-            </TouchableOpacity>
-          );
-        })}
-        <Text style={styles.rowSupport}>
+        {SUPPORTED_CURRENCIES.map((currency) => (
+          <ChoiceRow
+            key={currency.code}
+            variant="settings"
+            label={currency.code}
+            description={currency.name}
+            selected={currency.code === baseCurrencyCode}
+            onPress={() => {
+              setCurrencySheetOpen(false);
+              void handleBaseCurrencyChange(currency.code);
+            }}
+          />
+        ))}
+        <Text style={styles.sheetHint}>
           Se sincronizará automáticamente contra {DEFAULT_EXCHANGE_CURRENCY}.
         </Text>
       </BottomSheet>
@@ -669,26 +597,19 @@ function SettingsScreen() {
         title="Zona horaria"
         snapHeight={0.7}
       >
-        {timeZoneOptions.map((option) => {
-          const active = option.id === timeZone;
-          return (
-            <TouchableOpacity
-              key={option.id}
-              style={styles.sheetOption}
-              onPress={() => {
-                setTimeZoneSheetOpen(false);
-                void handleTimeZoneChange(option.id);
-              }}
-              activeOpacity={0.82}
-            >
-              <View style={styles.rowCopy}>
-                <Text style={[styles.rowLabel, active && styles.sheetOptionActive]}>{option.label}</Text>
-              </View>
-              {active ? <Check size={16} color={COLORS.ink} /> : null}
-            </TouchableOpacity>
-          );
-        })}
-        <Text style={styles.rowSupport}>
+        {timeZoneOptions.map((option) => (
+          <ChoiceRow
+            key={option.id}
+            variant="settings"
+            label={option.label}
+            selected={option.id === timeZone}
+            onPress={() => {
+              setTimeZoneSheetOpen(false);
+              void handleTimeZoneChange(option.id);
+            }}
+          />
+        ))}
+        <Text style={styles.sheetHint}>
           Marca cuándo empieza el día y el mes en la app, aunque el teléfono tenga otra hora.
         </Text>
       </BottomSheet>
@@ -719,23 +640,17 @@ function SettingsScreen() {
           </View>
         }>
         {workspaces.map((ws) => (
-          <TouchableOpacity
+          <ChoiceRow
             key={ws.id}
-            style={styles.sheetOption}
+            variant="settings"
+            label={ws.name}
+            description={`${ws.kind === "personal" ? "Personal" : "Compartido"} · ${ws.role}`}
+            selected={ws.id === activeWorkspaceId}
             onPress={() => {
               setActiveWorkspaceId(ws.id);
               setWorkspaceSheetOpen(false);
             }}
-            activeOpacity={0.82}
-          >
-            <View style={styles.rowCopy}>
-              <Text style={[styles.rowLabel, ws.id === activeWorkspaceId && styles.sheetOptionActive]}>{ws.name}</Text>
-              <Text style={styles.rowSupport}>
-                {ws.kind === "personal" ? "Personal" : "Compartido"} · {ws.role}
-              </Text>
-            </View>
-            {ws.id === activeWorkspaceId ? <Check size={16} color={COLORS.ink} /> : null}
-          </TouchableOpacity>
+          />
         ))}
       </BottomSheet>
 
@@ -1126,17 +1041,7 @@ function SettingsScreen() {
 const styles = StyleSheet.create({
   // El violeta se queda: es COLORS.pro, el color de la IA en todo el sistema. Lo que sobraba
   // eran las dos tarjetas de 90 px, no el color.
-  sheetOption: {
-    minHeight: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.md,
-    paddingHorizontal: SPACING.md,
-    borderRadius: RADIUS.md,
-    backgroundColor: SURFACE.card,
-    marginBottom: SPACING.xs,
-  },
-  sheetOptionActive: { color: COLORS.ink },
+  sheetHint: { fontSize: FONT_SIZE.xs, fontFamily: FONT_FAMILY.body, color: COLORS.storm, lineHeight: 16 },
   toneSheetRow: {
     padding: SPACING.md,
     borderRadius: RADIUS.lg,
@@ -1180,31 +1085,8 @@ const styles = StyleSheet.create({
     color: COLORS.danger,
   },
   flex: { flex: 1 },
-  group: {
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    borderColor: SURFACE.cardBorder,
-    backgroundColor: SURFACE.card,
-    overflow: "hidden",
-  },
   // El alto es de la FILA, no del texto: sin esto, una fila sin subtítulo colapsa a la altura
   // del Switch y tres seguidas se ven pegadas.
-  row: { minHeight: 56, justifyContent: "center" },
-  rowDivided: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: SURFACE.separator,
-  },
-  rowTouch: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-  },
-  rowCopy: { flex: 1, gap: 2 },
-  rowLabel: { fontSize: FONT_SIZE.md, fontFamily: FONT_FAMILY.bodyMedium, color: COLORS.ink },
-  rowSupport: { fontSize: FONT_SIZE.xs, fontFamily: FONT_FAMILY.body, color: COLORS.storm, lineHeight: 16 },
-  rowValue: { fontSize: FONT_SIZE.sm, fontFamily: FONT_FAMILY.bodySemibold, color: COLORS.fog },
   content: { padding: SPACING.lg, gap: SPACING.md, paddingBottom: SPACING.xxxl },
   versionText: {
     fontSize: FONT_SIZE.xs,

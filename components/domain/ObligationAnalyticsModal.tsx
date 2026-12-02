@@ -1,9 +1,8 @@
+import { DismissibleSheetSurface } from "@jorgeguerrero26/darkcompany-ui-native/controls/DismissibleSheetSurface";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Animated,
   Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -44,7 +43,6 @@ import {
 import { useToast } from "../../hooks/useToast";
 import { AttachmentPreviewModal } from "./AttachmentPreviewModal";
 import { ObligationEventDeleteImpact } from "./ObligationEventDeleteImpact";
-import { SafeBlurView } from "../ui/SafeBlurView";
 import { useDismissibleSheet } from "../ui/useDismissibleSheet";
 import {
   readEventDeletePayload,
@@ -442,14 +440,15 @@ export function ObligationAnalyticsModal({ visible, obligation, onClose, onEvent
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Animated.View style={[styles.overlay, backdropStyle]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose}>
-          <SafeBlurView intensity={25} tint="dark" style={StyleSheet.absoluteFill} />
-        </Pressable>
-      </Animated.View>
-
-      <View style={styles.sheet} pointerEvents="box-none">
-        <Animated.View style={[styles.card, sheetStyle]}>
+      <DismissibleSheetSurface
+        onClose={onClose}
+        backdropContainerStyle={styles.overlay}
+        backdropStyle={backdropStyle}
+        panelContainerStyle={styles.sheet}
+        panelStyle={styles.card}
+        sheetStyle={sheetStyle}
+        blurIntensity={25}
+      >
           <View {...panHandlers}>
             {/* Handle */}
             <View style={styles.handle} />
@@ -542,8 +541,7 @@ export function ObligationAnalyticsModal({ visible, obligation, onClose, onEvent
             </>}
 
           </ScrollView>
-        </Animated.View>
-      </View>
+      </DismissibleSheetSurface>
 
       <AnalyticsViewerEventActionSheet
         selectedViewerEvent={selectedViewerEvent}

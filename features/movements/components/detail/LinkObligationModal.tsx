@@ -1,9 +1,8 @@
+import { DismissibleSheetSurface } from "@jorgeguerrero26/darkcompany-ui-native/controls/DismissibleSheetSurface";
 import { memo } from "react";
 import {
-  Animated,
   FlatList,
   Modal,
-  Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -47,13 +46,14 @@ export const LinkObligationModal = memo(function LinkObligationModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <Animated.View style={[styles.overlay, dismiss.backdropStyle]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <Animated.View
-          style={[styles.sheet, { paddingBottom: bottomInset + SPACING.lg }, dismiss.sheetStyle]}
-          onStartShouldSetResponder={() => true}
-          {...dismiss.panHandlers}
-        >
+      <DismissibleSheetSurface
+        onClose={onClose}
+        backdropContainerStyle={styles.overlay}
+        backdropStyle={dismiss.backdropStyle}
+        panelStyle={[styles.sheet, { paddingBottom: bottomInset + SPACING.lg }]}
+        sheetStyle={dismiss.sheetStyle}
+        panelProps={{ onStartShouldSetResponder: () => true, ...dismiss.panHandlers }}
+      >
           <View style={styles.handle} />
           <Text style={styles.title}>Asociar a credito / deuda</Text>
           <Text style={styles.sub}>
@@ -85,8 +85,7 @@ export const LinkObligationModal = memo(function LinkObligationModal({
               ItemSeparatorComponent={() => <View style={styles.sep} />}
             />
           )}
-        </Animated.View>
-      </Animated.View>
+      </DismissibleSheetSurface>
     </Modal>
   );
 });

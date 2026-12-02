@@ -1,8 +1,8 @@
-import { StyleSheet, Text, View } from "react-native";
+import { FeatureBadge } from "@jorgeguerrero26/darkcompany-ui-native/overlays";
 
 import { useAuth } from "../../lib/auth-context";
 import { useUserEntitlementQuery } from "../../services/queries/workspace-data";
-import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SURFACE } from "../../constants/theme";
+import { COLORS, SURFACE } from "../../constants/theme";
 
 type Props = {
   compact?: boolean;
@@ -28,41 +28,12 @@ export function PlanStatusBadge({ compact = false }: Props) {
     : compact ? "Free" : "Usuario Free";
 
   return (
-    <View style={[styles.badge, isPro ? styles.badgePro : styles.badgeFree]}>
-      <Text style={[styles.label, isPro ? styles.labelPro : styles.labelFree]} numberOfLines={1}>
-        {label}
-      </Text>
-    </View>
+    <FeatureBadge
+      variant="status"
+      label={label}
+      color={isPro ? COLORS.pro : COLORS.fog}
+      backgroundColor={isPro ? COLORS.pro + "18" : SURFACE.subtle}
+      borderColor={isPro ? COLORS.pro + "44" : SURFACE.cardBorder}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  badge: {
-    alignSelf: "flex-start",
-    minHeight: 22,
-    borderRadius: RADIUS.full,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderWidth: 1,
-    justifyContent: "center",
-  },
-  badgePro: {
-    backgroundColor: COLORS.pro + "18",
-    borderColor: COLORS.pro + "44",
-  },
-  badgeFree: {
-    backgroundColor: SURFACE.subtle,
-    borderColor: SURFACE.cardBorder,
-  },
-  label: {
-    fontFamily: FONT_FAMILY.bodySemibold,
-    fontSize: FONT_SIZE.xs - 1,
-    letterSpacing: 0.3,
-  },
-  labelPro: {
-    color: COLORS.pro,
-  },
-  labelFree: {
-    color: COLORS.fog,
-  },
-});

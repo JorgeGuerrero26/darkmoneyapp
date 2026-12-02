@@ -1,7 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
-import { AlertCircle } from "lucide-react-native";
-
-import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING } from "../../constants/theme";
+import { AdvisoryNotice } from "@jorgeguerrero26/darkcompany-ui-native/controls/AdvisoryNotice";
 import type { AiFeatureUsageToday } from "../../services/queries/notification-detection";
 
 type Props = {
@@ -28,44 +25,5 @@ export function AiQuotaWarningBanner({ usage, threshold = 0.85 }: Props) {
     })
     .join(" · ");
 
-  return (
-    <View style={styles.root}>
-      <AlertCircle size={16} color={COLORS.warning} />
-      <View style={styles.body}>
-        <Text style={styles.title}>Te quedan pocas sugerencias IA hoy</Text>
-        <Text style={styles.detail}>{message}</Text>
-      </View>
-    </View>
-  );
+  return <AdvisoryNotice variant="banner" title="Te quedan pocas sugerencias IA hoy" detail={message} />;
 }
-
-const styles = StyleSheet.create({
-  root: {
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.sm,
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.md,
-    borderRadius: RADIUS.md,
-    backgroundColor: "rgba(217,182,92, 0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(217,182,92, 0.35)",
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: SPACING.sm,
-  },
-  body: {
-    flex: 1,
-  },
-  title: {
-    fontSize: FONT_SIZE.sm,
-    color: COLORS.warning,
-    fontFamily: FONT_FAMILY.bodySemibold,
-    marginBottom: 2,
-  },
-  detail: {
-    fontSize: FONT_SIZE.xs,
-    color: COLORS.textDisabled,
-    fontFamily: FONT_FAMILY.body,
-    lineHeight: 16,
-  },
-});

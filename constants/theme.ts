@@ -1,6 +1,9 @@
-import { nativeColors, nativeRadii, nativeSpacing, nativeFontSize, nativeFonts, nativeFontWeights } from "@jorgeguerrero26/darkcompany-tokens/native";
+import { COLORS as compatibilityColors, SURFACE as compatibilitySurface, SHADOW as compatibilityShadow } from "@jorgeguerrero26/darkcompany-tokens/native-compat";
+import { nativeColors, nativeRadii, nativeSpacing, nativeFontSize, nativeFonts, nativeFontWeights, nativeSurface } from "@jorgeguerrero26/darkcompany-tokens/native";
 
 // Preserve the product's existing string-valued theme contract for presenters.
+const familyColors: { [Key in keyof typeof compatibilityColors]: string } = compatibilityColors;
+const familySurface: { [Key in keyof typeof compatibilitySurface]: string } = compatibilitySurface;
 const nativePalette: { [Key in keyof typeof nativeColors]: string } = nativeColors;
 
 // ─── Color palette ───────────────────────────────────────────────────────────
@@ -11,33 +14,33 @@ export const COLORS = {
   // Backgrounds — darkest to lightest
   // El lienzo deja de ser transparent: antes lo pintaba la ventana nativa (#05070B, azul),
   // así que sin esto todo lo demás se calentaba y la base quedaba fría.
-  canvas:  "#141312",   // lienzo de la app
-  void:    "#0E0D0C",   // sheets / modals / teclado
+  canvas:  familyColors.canvas,   // lienzo de la app
+  void:    nativeSurface.sheet,   // sheets / modals / teclado
   shell:   "#0A0A09",   // sidebars / navbars / tab bar
-  mist:    "#1C1B19",   // cards (un paso sobre el lienzo)
+  mist:    familySurface.card,   // cards (un paso sobre el lienzo)
 
   // Aliases (keep compatibility with existing screens)
-  bgDeep:  "#141312",
-  bgVoid:  "#0E0D0C",
+  bgDeep:  nativePalette.bg,
+  bgVoid:  nativeSurface.sheet,
   bg:      nativePalette.bg,
-  bgCard:  "#1C1B19",   // matches mist
-  bgInput: "#252320",   // inputs, chips, tiles, pressed — un paso MÁS que la tarjeta
-  bgModal: "#0E0D0C",
+  bgCard:  familySurface.card,   // matches mist
+  bgInput: nativeSurface.input,   // inputs, chips, tiles, pressed — un paso MÁS que la tarjeta
+  bgModal: nativeSurface.sheet,
 
   // Text — el contraste SUBE respecto a la paleta azul. Metadatos y placeholders dejan de
   // compartir token: antes ambos eran #96A2B5 (6.6:1) sin distinguirse.
   ink:     nativePalette.ink,   // primary text — 15.3:1 sobre tarjeta
   storm:   nativePalette.storm,   // metadatos y placeholders — 6.3:1
   fog:     nativePalette.fog,   // subtítulos, labels, stats, chips — 9.4:1
-  text:    "#F4F1EC",
-  textMuted:    "#A39C90",
+  text:    familyColors.text,
+  textMuted:    familyColors.textMuted,
   textDisabled: nativePalette.textDisabled,   // 2.9:1
-  textInverse:  "#141312",   // texto sobre superficie clara
+  textInverse:  familyColors.textInverse,   // texto sobre superficie clara
 
   // Accents
-  pine:     "#86CE96",  // verde hierba — ingreso, éxito
-  ember:    "#9DB2DE",  // acero — transferencia, información
-  gold:     "#D9B65C",  // ámbar — vence pronto, pago detectado, revisar
+  pine:     familyColors.pine,  // verde hierba — ingreso, éxito
+  ember:    familyColors.secondary,  // acero — transferencia, información
+  gold:     familyColors.gold,  // ámbar — vence pronto, pago detectado, revisar
   // Danger split: soft para pérdida financiera, strong para acciones destructivas
   dangerSoft:   "#E2A07E",  // arcilla — gasto, saldo negativo, tope excedido
   dangerStrong: nativePalette.dangerStrong,  // rojo — eliminar, error, validación
@@ -56,17 +59,17 @@ export const COLORS = {
   proMuted: "rgba(192,166,216,0.12)",
 
   // Aliases
-  primary:     "#86CE96",
+  primary:     familyColors.primary,
   primaryDark: "#6FB47E",
-  secondary:   "#9DB2DE",
-  danger:      "#EC7466",   // now points to dangerStrong (destructive actions)
-  rosewood:    "#E2A07E",   // kept for backward compat (financial loss)
+  secondary:   familyColors.secondary,
+  danger:      familyColors.danger,   // now points to dangerStrong (destructive actions)
+  rosewood:    familyColors.rosewood,   // kept for backward compat (financial loss)
   dangerMuted: "rgba(226,160,126,0.12)",
-  success:     "#86CE96",
-  successMuted: "rgba(134,206,150,0.12)",
+  success:     familyColors.pine,
+  successMuted: familySurface.cardActive,
   warning:     nativePalette.warning,
   warningMuted: "rgba(217,182,92,0.12)",
-  info:        "#9DB2DE",
+  info:        familyColors.secondary,
   infoMuted:   "rgba(157,178,222,0.12)",
 
   // Financial
@@ -82,18 +85,18 @@ export const COLORS = {
 
   // Tab bar — el activo va en hueso, no en color: la pestaña actual es navegación, no un
   // estado financiero. Así el verde no compite con "entró plata" en la misma pantalla.
-  tabActive:   "#F4F1EC",
-  tabInactive: "#A39C90",
+  tabActive:   nativePalette.ink,
+  tabInactive: nativePalette.storm,
   tabBar:      "#0A0A09",
 
   // Bordes — blanco puro sobre azul daba un halo frío. Ahora es el mismo hueso del texto,
   // y solo tres niveles: filete 7% · marcado 13% · foco 45% (sin color, sin glow).
-  border:      "rgba(244,241,236,0.07)",   // filete
+  border:      nativePalette.border,   // filete
   borderLight: "rgba(244,241,236,0.05)",
 
   // Sombra — SIEMPRE neutra. Existe como token para que nadie vuelva a teñir una sombra con
   // un color de acento: el resplandor de menta era de lo que más acercaba la app a cripto.
-  shadow: "#000000",
+  shadow: compatibilityShadow.none.shadowColor,
 };
 
 // ─── Extended palette (advanced dashboard / charts) ───────────────────────────
@@ -253,33 +256,33 @@ export const ELEVATION: Record<number, ShadowStyle> = {
 // blanco puro deja un halo frío que es justo lo que se está quitando.
 export const SURFACE = {
   card:             COLORS.mist,          // GLASS.card            → solid
-  cardBorder:       "rgba(244,241,236,0.07)",   // filete
+  cardBorder:       familySurface.cardBorder,   // filete
   cardActive:       COLORS.successMuted,  // GLASS.cardActive      → from COLORS
   cardActiveBorder: GLASS.cardActiveBorder,
   input:            COLORS.bgInput,       // un paso MÁS que la tarjeta (#252320)
-  inputBorder:      "rgba(244,241,236,0.13)",   // marcado
+  inputBorder:      familySurface.inputBorder,   // marcado
   inputFocus:       GLASS.inputFocus,           // foco 45%, sin color
   sheet:            COLORS.void,          // BottomSheet bg        → solid
-  sheetBorder:      "rgba(244,241,236,0.07)",   // filete
+  sheetBorder:      familySurface.sheetBorder,   // filete
   tabBorder:        "rgba(244,241,236,0.07)",   // filete
-  separator:        "rgba(244,241,236,0.07)",   // filete
+  separator:        familySurface.separator,   // filete
   /// Chart / progress bar track backgrounds
-  track:             "rgba(244,241,236,0.07)",   // progress bar base, chart fills
+  track:             familySurface.track,   // progress bar base, chart fills
   /// Pressable feedback (cards, rows, list items en estado pressed)
-  pressed:           "rgba(244,241,236,0.07)",
+  pressed:           familySurface.pressed,
   /// Dimming layers for media overlays and modal backdrops
   imageScrim:        "rgba(0,0,0,0.38)",
-  scrim:             "rgba(0,0,0,0.45)",
+  scrim:             familySurface.scrim,
   scrimStrong:       "rgba(0,0,0,0.70)",
   /// Subtle divider/border (≤ inputBorder; for step indicators, chip dividers)
   subtleBorder:      "rgba(244,241,236,0.13)",  // marcado
   /// Subtle panel backgrounds (panels, chip lists)
   softBorder:        "rgba(244,241,236,0.07)",  // executive cards, preset cards
   /// Barely-there surface tint (always backgroundColor)
-  subtle:            "rgba(244,241,236,0.045)", // explanation cards, metric cards
+  subtle:            familySurface.subtle, // explanation cards, metric cards
   /// Superficie profunda del panel de IA y centro del donut. El nombre quedó del azul
   /// original; el valor ya es grafito cálido. Renombrarlo toca 6 call sites — pendiente.
-  deepNavy:          "rgba(10,10,9,0.96)",      // aiSummary shell, donut center
+  deepNavy:          familySurface.deepNavy,      // aiSummary shell, donut center
   dangerBorder:     GLASS.dangerBorder,
   dangerBg:         GLASS.dangerBg,
 };

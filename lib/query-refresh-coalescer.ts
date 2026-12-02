@@ -1,21 +1,8 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { createTaskCoalescer } from "@jorgeguerrero26/darkcompany-core";
 
-const pendingInvalidations = new WeakMap<
-  QueryClient,
-  Map<string, ReturnType<typeof setTimeout>>
->();
-const pendingTasks = new WeakMap<object, Map<string, ReturnType<typeof setTimeout>>>();
-
-function timersFor<T extends object>(
-  registry: WeakMap<T, Map<string, ReturnType<typeof setTimeout>>>,
-  owner: T,
-): Map<string, ReturnType<typeof setTimeout>> {
-  const current = registry.get(owner);
-  if (current) return current;
-  const created = new Map<string, ReturnType<typeof setTimeout>>();
-  registry.set(owner, created);
-  return created;
-}
+const scheduleInvalidation = createTaskCoalescer();
+const scheduleTask = createTaskCoalescer();
 
 /**
  * Agrupa invalidaciones iguales que llegan en ráfaga (p. ej. volver a la app y un push). La invalidación
@@ -27,32 +14,15 @@ export function scheduleQueryInvalidation(
   queryKey: QueryKey,
   delayMs = 200,
 ): void {
-  const key = JSON.stringify(queryKey);
-  const timers = timersFor(pendingInvalidations, queryClient);
-  const previous = timers.get(key);
-  if (previous) clearTimeout(previous);
-
-  const timer = setTimeout(() => {
-    timers.delete(key);
-    void queryClient.invalidateQueries({ queryKey });
-  }, delayMs);
-  timers.set(key, timer);
+  scheduleInvalidation(queryClient, JSON.stringify(queryKey), () => queryClient.invalidateQueries({ queryKey }), delayMs);
 }
 
-/** Ejecuta una sola tarea trailing para una ráfaga (p. ej. refresco selectivo del snapshot). */
+/** Ejecuta una sola tarea trailing para una r?faga (p. ej. refresco selectivo del snapshot). */
 export function scheduleCoalescedTask(
   owner: object,
   key: string,
   task: () => void | Promise<void>,
   delayMs = 200,
 ): void {
-  const timers = timersFor(pendingTasks, owner);
-  const previous = timers.get(key);
-  if (previous) clearTimeout(previous);
-
-  const timer = setTimeout(() => {
-    timers.delete(key);
-    void task();
-  }, delayMs);
-  timers.set(key, timer);
+  scheduleTask(owner, key, task, delayMs);
 }

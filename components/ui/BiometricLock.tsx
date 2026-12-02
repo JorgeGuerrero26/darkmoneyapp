@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, StyleSheet, Text, View } from "react-native";
+import { AppState } from "react-native";
 import { Fingerprint } from "lucide-react-native";
 import * as LocalAuthentication from "expo-local-authentication";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -7,9 +7,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useUiStore } from "../../store/ui-store";
 import { useAuth } from "../../lib/auth-context";
 import { logInfo, logWarn } from "../../lib/error-logger";
-import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING, SURFACE } from "../../constants/theme";
-import { Button } from "./Button";
-import { SafeBlurView } from "./SafeBlurView";
+import { LockOverlay } from "@jorgeguerrero26/darkcompany-ui-native/controls/LockOverlay";
+import { COLORS } from "../../constants/theme";
 
 const BG_TIMESTAMP_KEY = "darkmoney_bg_timestamp";
 const LOCK_TIMEOUT_MS = 3_600_000; // 1 hora en background → cierre de sesión
@@ -189,120 +188,15 @@ export function BiometricLock() {
   if (!isBiometricLocked) return null;
 
   return (
-    <View style={styles.overlay}>
-      <SafeBlurView fallbackColor={COLORS.void} style={StyleSheet.absoluteFillObject} />
-      <View style={styles.card}>
-
-        {/* Ícono con anillo de brillo */}
-        <View style={styles.iconRing}>
-          <View style={styles.iconInner}>
-            <Fingerprint size={44} color={COLORS.primary} strokeWidth={1.5} />
-          </View>
-        </View>
-
-        {/* Texto */}
-        <View style={styles.textBlock}>
-          <Text style={styles.title}>App bloqueada</Text>
-          <Text style={styles.subtitle}>
-            Confirma tu identidad para{"\n"}continuar usando DarkMoney
-          </Text>
-        </View>
-
-        {authenticationError ? (
-          <Text accessibilityLiveRegion="polite" style={styles.authenticationError}>
-            {authenticationError}
-          </Text>
-        ) : null}
-
-        {/* Acción */}
-        <Button
-          label="Desbloquear"
-          variant="primary"
-          size="lg"
-          style={styles.btn}
-          loading={isAuthenticating}
-          loadingLabel="Verificando…"
-          onPress={() => void authenticate()}
-        />
-      </View>
-    </View>
+    <LockOverlay
+      icon={<Fingerprint size={44} color={COLORS.primary} strokeWidth={1.5} />}
+      title="App bloqueada"
+      subtitle={"Confirma tu identidad para\ncontinuar usando DarkMoney"}
+      error={authenticationError}
+      actionLabel="Desbloquear"
+      busyLabel="Verificando…"
+      busy={isAuthenticating}
+      onAction={() => void authenticate()}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: "center",
-    justifyContent: "center",
-    zIndex: 9999,
-  },
-  card: {
-    alignItems: "center",
-    gap: SPACING.xl,
-    paddingVertical: SPACING.xxxl,
-    paddingHorizontal: SPACING.xxl,
-    backgroundColor: "rgba(14,13,12,0.94)",
-    borderRadius: RADIUS.xl,
-    marginHorizontal: SPACING.xl,
-    borderWidth: 1,
-    borderColor: SURFACE.cardBorder,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.12,
-    shadowRadius: 40,
-    elevation: 24,
-    width: "100%",
-    maxWidth: 340,
-  },
-  iconRing: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: SURFACE.cardActive,
-    borderWidth: 1.5,
-    borderColor: SURFACE.cardActiveBorder,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.45,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  iconInner: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    backgroundColor: "rgba(134,206,150,0.08)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  textBlock: {
-    alignItems: "center",
-    gap: SPACING.xs,
-  },
-  title: {
-    fontFamily: FONT_FAMILY.heading,
-    fontSize: FONT_SIZE.xxl,
-    color: COLORS.ink,
-    textAlign: "center",
-  },
-  subtitle: {
-    fontFamily: FONT_FAMILY.body,
-    fontSize: FONT_SIZE.sm,
-    color: COLORS.storm,
-    textAlign: "center",
-    lineHeight: 20,
-  },
-  authenticationError: {
-    fontFamily: FONT_FAMILY.body,
-    fontSize: FONT_SIZE.sm,
-    color: COLORS.rosewood,
-    textAlign: "center",
-    lineHeight: 20,
-  },
-  btn: {
-    alignSelf: "stretch",
-    marginTop: SPACING.xs,
-  },
-});
