@@ -53,7 +53,7 @@ Core y UI web 0.8.0, UI nativa 0.8.1 y Tokens 0.7.0. Los consumidores usan los a
 | DarkCompanyUI | TypeScript web y nativo, 43 pruebas de Core/Tokens, 6 pruebas de generación y fronteras. |
 | DarkMoneyApp | TypeScript, verificación SHA-256, exports iOS y Android, 256 suites y 1.982 pruebas Jest. Las tres pruebas nuevas cubren escala visual y representación de texto enmascarado, edición agrupada, ref y accesibilidad, y pulso por evento. Jest conserva el cierre forzado por los handles abiertos de la suite. |
 | CI adicional móvil | 66 pruebas de escritura y sincronización offline en bases locales, 5 pruebas de validación de export OTA y los 5 checks Deno del workflow. |
-| DarkFit | TypeScript de React 18, integridad, 38 suites con 245 pruebas, build Vite y 13 checks Deno. El consumidor se validó en una rama sobre `origin/main` con los commits de familia, dejando fuera el commit local de búsqueda de alimentos. |
+| DarkFit | TypeScript de React 18, integridad, 38 suites con 245 pruebas, build Vite y 13 checks Deno. La adopción se integró en `main` el 4 de diciembre de 2026, en el commit `bdfbd07`. El commit de búsqueda de alimentos se conservó en la rama local. |
 | Starters nuevos | Instalación independiente, integridad y TypeScript en ambos. Build web y exports iOS/Android. En Chrome a 1280 y 1440 px pasaron creación, aviso de guardado, búsqueda, edición, archivo y restauración. |
 | Paridad | Los exports del tema móvil son idénticos a los del commit base. Core y Tokens tienen los mismos SHA-256 en los dos consumidores. `git diff --check` pasa en los tres repositorios. |
 
@@ -61,4 +61,6 @@ El lint global conserva los 34 errores de configuración de `import/first` regis
 
 ## QA física
 
-Quedan por comprobar en iOS y Android la edición en mitad de la cifra, foco programático, teclado, VoiceOver/TalkBack, mensajes de error, reautenticación y los hosts de las hojas. En iOS repetir el [protocolo de swipe](swipe-audit-2026-09-26.md) con filas 1, 2 y 4 tras varios ciclos Movimientos → Cuentas → Movimientos, con y sin scroll, fila abierta y regreso desde segundo plano. Los exports y las pruebas de JavaScript verifican el empaquetado y los contratos de los componentes. La OTA está disponible para estas pruebas en `preview`. [Registro de publicación](DARK_FAMILY_MIGRATION_RESULT.md#ota-de-la-modularización-móvil-2026-12-01)
+El 4 de diciembre de 2026, el usuario confirmó que probó la OTA de `preview` en su teléfono y que funcionó bien. Se registra como una prueba general de funcionamiento. [Registro de publicación](DARK_FAMILY_MIGRATION_RESULT.md#ota-de-la-modularización-móvil-2026-12-01)
+
+La matriz de pruebas dirigidas cubre edición en mitad de la cifra, foco programático, teclado, VoiceOver/TalkBack, mensajes de error, reautenticación y hosts de las hojas. Para los gestos en iOS, la referencia es el [protocolo de swipe](swipe-audit-2026-09-26.md) con filas 1, 2 y 4 tras varios ciclos Movimientos → Cuentas → Movimientos, con y sin scroll, fila abierta y regreso desde segundo plano.

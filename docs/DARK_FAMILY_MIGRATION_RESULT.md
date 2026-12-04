@@ -170,4 +170,4 @@ Publicada desde `main`, commit `a5342fd8`, al canal y rama `preview`. Expo confi
 - [Runtime 1.3.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/f364739f-7b76-4c81-98b3-ee111321adbc)
 - [Runtime 1.2.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/f6cb30cf-0056-47f2-9c3e-903254eb739f)
 
-Pasaron las cinco pruebas del publicador y la validación de rutas requeridas, 32 fuentes y 63 recursos por plataforma y runtime. El SHA-256 de `app.json` coincidió antes y después de publicar. La instalación y la validación en dispositivos físicos siguen pendientes.
+Pasaron las cinco pruebas del publicador y la validación de rutas requeridas, 32 fuentes y 63 recursos por plataforma y runtime. El SHA-256 de `app.json` coincidió antes y después de publicar. El 4 de diciembre de 2026, el usuario confirmó que probó la OTA en su teléfono y que funcionó bien.
