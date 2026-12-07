@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 /**
  * La razón más fuerte de una sugerencia, en palabras y con mayúscula inicial.
  *
@@ -10,5 +11,5 @@
 export function suggestionReason(reasons: readonly string[] | undefined, fallback = "") {
   const first = reasons?.find((reason) => reason.trim().length > 0)?.trim() ?? fallback;
   if (!first) return "";
-  return first.charAt(0).toUpperCase() + first.slice(1);
+  return capitalizeFirst(first);
 }

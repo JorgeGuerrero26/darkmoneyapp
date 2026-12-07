@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { StyleSheet, Text, View } from "react-native";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -49,7 +50,7 @@ export function BudgetDetailHistory({ current, allBudgets }: Props) {
         const percent = budget.limitAmount > 0 ? (budget.spentAmount / budget.limitAmount) * 100 : 0;
         const over = budget.spentAmount > budget.limitAmount;
         const mes = monthly
-          ? capitalize(format(parseDisplayDate(budget.periodStart), "LLLL", { locale: es }))
+          ? capitalizeFirst(format(parseDisplayDate(budget.periodStart), "LLLL", { locale: es }))
           : `${format(parseDisplayDate(budget.periodStart), "d MMM", { locale: es })}–${format(parseDisplayDate(budget.periodEnd), "d MMM", { locale: es })}`;
         /* Un mes cerrado sin movimientos no es un 0%: es que no se anotó nada. Pintarlo como
            barra vacía diría que cumpliste el límite, que es justo el error de esta revisión. */
@@ -83,10 +84,6 @@ export function BudgetDetailHistory({ current, allBudgets }: Props) {
       {reading ? <Text style={styles.reading}>{reading}</Text> : null}
     </View>
   );
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 const styles = StyleSheet.create({

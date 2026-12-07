@@ -1,1 +1,1 @@
-export { firstMeaningfulText } from "@jorgeguerrero26/darkcompany-core";
+export { capitalizeFirst, firstMeaningfulText } from "@jorgeguerrero26/darkcompany-core";

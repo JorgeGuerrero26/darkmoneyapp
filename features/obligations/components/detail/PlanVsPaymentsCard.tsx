@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { useMemo, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { ChevronRight } from "lucide-react-native";
@@ -15,10 +16,6 @@ type Props = {
 
 /** Cuántas cuotas por venir se ven junto a la que toca. */
 const AHEAD = 2;
-
-function capitalize(text: string) {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
 
 /**
  * El plan de pagos contra lo que de verdad entró.
@@ -165,7 +162,7 @@ function PlanRow({
     <View style={styles.row}>
       <View style={styles.rowCopy}>
         {/* Con el año: un plan largo enseña dos veces "marzo". */}
-        <Text style={styles.month}>{capitalize(format(parseISO(row.dueDate), "LLL yyyy", { locale: es }))}</Text>
+        <Text style={styles.month}>{capitalizeFirst(format(parseISO(row.dueDate), "LLL yyyy", { locale: es }))}</Text>
         {support ? <Text style={styles.support}>{support}</Text> : null}
       </View>
       <View style={styles.amounts}>

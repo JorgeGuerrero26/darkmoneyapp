@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { useMemo } from "react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -130,7 +131,7 @@ export function PatternsTab({
       </View>
 
       <View style={styles.section}>
-        <SectionHeading title="En qué se va" scope={`${monthName.charAt(0).toUpperCase()}${monthName.slice(1)} · ${formatCurrency(categorySpend.total, currency)} en gastos`} />
+        <SectionHeading title="En qué se va" scope={`${capitalizeFirst(monthName)} · ${formatCurrency(categorySpend.total, currency)} en gastos`} />
         {categorySpend.visible.length === 0 ? <Text style={styles.empty}>Aún no hay gastos este mes.</Text> : categorySpend.visible.map((item, index) => (
           <TouchableOpacity key={`${item.id ?? "none"}`} style={styles.categoryRow} onPress={() => onOpenCategory(item.id)} activeOpacity={0.82}>
             <View style={styles.categoryTop}>

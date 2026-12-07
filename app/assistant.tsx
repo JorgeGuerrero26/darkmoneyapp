@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -863,7 +864,7 @@ function AssistantScreen() {
       lines: movementChangeLines(change, money),
       saveLabel: isDelete ? "Borrar" : "Aplicar",
       savingLabel: isDelete ? "Borrando…" : "Aplicando…",
-      savedTitle: isDelete ? `${kind[0].toUpperCase()}${kind.slice(1)} borrado` : `${kind[0].toUpperCase()}${kind.slice(1)} corregido`,
+      savedTitle: isDelete ? `${capitalizeFirst(kind)} borrado` : `${capitalizeFirst(kind)} corregido`,
       savedSubtitle: change.after.description ?? change.before.description ?? change.before.date,
     };
   }

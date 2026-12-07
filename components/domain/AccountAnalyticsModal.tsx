@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { ChevronDown, ChevronRight } from "lucide-react-native";
@@ -163,7 +164,7 @@ export function AccountAnalyticsModal({ visible, account, onClose }: Props) {
             {analysis.months.map((month) => (
               <View key={month.key} style={styles.monthRow}>
                 <View style={styles.rowCopy}>
-                  <Text style={styles.rowLabel}>{month.label.charAt(0).toUpperCase() + month.label.slice(1)}</Text>
+                  <Text style={styles.rowLabel}>{capitalizeFirst(month.label)}</Text>
                   <Text style={styles.rowMeta}>Entró {formatCurrency(month.income, currency)} · salió {formatCurrency(month.expense, currency)}</Text>
                 </View>
                 <Text style={[styles.amount, { color: month.net > 0 ? COLORS.income : month.net < 0 ? COLORS.expense : COLORS.ink }]}>

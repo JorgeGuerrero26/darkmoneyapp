@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { OfflineNotice } from "../ui/OfflineNotice";
 import { FormFeedbackProvider, FormSubmitBar } from "../ui/FormFeedback";
 import { positiveAmountField, parseFormAmountInput, dateField, selectedAccountField } from "../../lib/form-field-rules";
@@ -51,7 +52,7 @@ function capitalizeMonth(isoDate: string) {
   const date = parseISO(isoDate);
   if (Number.isNaN(date.getTime())) return isoDate;
   const label = format(date, "LLL yyyy", { locale: es });
-  return label.charAt(0).toUpperCase() + label.slice(1);
+  return capitalizeFirst(label);
 }
 
 export function PaymentForm({ visible, onClose, onSuccess, obligation, editEvent }: Props) {

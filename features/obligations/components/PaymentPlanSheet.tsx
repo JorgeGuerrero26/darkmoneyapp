@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { FormFeedbackProvider, FormSubmitBar } from "../../../components/ui/FormFeedback";
 import { integerField, positiveAmountField, optionalNumberField, parseFormAmountInput } from "../../../lib/form-field-rules";
 import { useEffect, useMemo, useState } from "react";
@@ -41,10 +42,6 @@ function monthLabel(dueDate: string) {
   const date = parseISO(dueDate);
   if (Number.isNaN(date.getTime())) return dueDate;
   return format(date, "LLL yyyy", { locale: es });
-}
-
-function capitalize(text: string) {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** Lo que se escribe en una fila de pago acordado, antes de ser un número. */
@@ -299,7 +296,7 @@ export function PaymentPlanSheet({
             accessibilityRole="button"
           >
             <Text style={styles.equalLabel}>Primer pago</Text>
-            <Text style={styles.monthValue}>{capitalize(monthLabel(firstDueDate))}</Text>
+            <Text style={styles.monthValue}>{capitalizeFirst(monthLabel(firstDueDate))}</Text>
           </TouchableOpacity>
           {/* La cuota se calcula, no se escribe: la fila muestra la operación. */}
           <Text style={styles.equalHint}>
@@ -327,7 +324,7 @@ export function PaymentPlanSheet({
                   accessibilityLabel={`Mes del pago ${index + 1}`}
                 >
                   <Text style={styles.monthValue}>
-                    {capitalize(monthLabel(monthOf(index)))}
+                    {capitalizeFirst(monthLabel(monthOf(index)))}
                   </Text>
                 </TouchableOpacity>
                 <TextField
@@ -388,7 +385,7 @@ export function PaymentPlanSheet({
                 {calculated.map((payment) => (
                   <View key={payment.seq} style={styles.calculatedRow}>
                     <Text style={styles.calculatedSeq}>{payment.seq}</Text>
-                    <Text style={styles.calculatedMonth}>{capitalize(monthLabel(payment.dueDate))}</Text>
+                    <Text style={styles.calculatedMonth}>{capitalizeFirst(monthLabel(payment.dueDate))}</Text>
                     <Text style={styles.calculatedAmount}>{money(payment.amount)}</Text>
                   </View>
                 ))}
@@ -407,7 +404,7 @@ export function PaymentPlanSheet({
         <View style={styles.footerRecap}>
           <Text style={styles.footerCount}>
             {payments.length > 0
-              ? `${payments.length} ${payments.length === 1 ? "pago" : "pagos"}${lastPayment ? ` · ${capitalize(monthLabel(payments[0].dueDate))} a ${monthLabel(lastPayment.dueDate)}` : ""}`
+              ? `${payments.length} ${payments.length === 1 ? "pago" : "pagos"}${lastPayment ? ` · ${capitalizeFirst(monthLabel(payments[0].dueDate))} a ${monthLabel(lastPayment.dueDate)}` : ""}`
               : "Sin pagos programados"}
           </Text>
           <Text style={[styles.footerTotal, !complete && styles.footerTotalOff]}>

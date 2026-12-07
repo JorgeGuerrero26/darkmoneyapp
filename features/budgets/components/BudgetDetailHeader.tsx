@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { StyleSheet, Text, View } from "react-native";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -36,7 +37,7 @@ export function BudgetDetailHeader({ budget, onReviewMovements }: Props) {
   const money = (value: number) => formatCurrency(value, budget.currencyCode);
   const monthly = displayBudgetRecurrence(budget) === "monthly";
   const periodLabel = monthly
-    ? capitalize(format(parseDisplayDate(budget.periodStart), "LLLL", { locale: es }))
+    ? capitalizeFirst(format(parseDisplayDate(budget.periodStart), "LLLL", { locale: es }))
     : `${format(parseDisplayDate(budget.periodStart), "d MMM", { locale: es })}–${format(parseDisplayDate(budget.periodEnd), "d MMM", { locale: es })}`;
   const state = budgetHeadState({ budget, todayYmd: today, formatAmount: money, periodLabel });
 
@@ -83,10 +84,6 @@ export function BudgetDetailHeader({ budget, onReviewMovements }: Props) {
       <Text style={[styles.sentence, over && styles.sentenceOver]}>{state.sentence}</Text>
     </View>
   );
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 const styles = StyleSheet.create({

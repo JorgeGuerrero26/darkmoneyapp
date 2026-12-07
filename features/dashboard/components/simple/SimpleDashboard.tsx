@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { differenceInCalendarDays, format } from "date-fns";
 import { es } from "date-fns/locale";
 import { ArrowRight } from "lucide-react-native";
@@ -44,7 +45,7 @@ export function SimpleDashboard({ now, currency, currencyOptions, onCurrencyChan
   const monthName = format(now, "LLLL", { locale: es });
   const periodName = period === "month" ? "este mes" : "esta semana";
   const net = income - expense;
-  const title = monthName.charAt(0).toUpperCase() + monthName.slice(1);
+  const title = capitalizeFirst(monthName);
 
   return <View style={styles.page}>
     <View style={styles.section}>

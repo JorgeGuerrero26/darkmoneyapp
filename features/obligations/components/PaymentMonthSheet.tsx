@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { ChevronLeft, ChevronRight, Info } from "lucide-react-native";
@@ -31,15 +32,11 @@ type Props = {
 
 const MONTHS_IN_YEAR = 12;
 
-function capitalize(text: string) {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 /** "Nov 2026" — para el botón y la tira de contexto. */
 export function shortMonthLabel(isoDate: string) {
   const date = parseISO(isoDate);
   if (Number.isNaN(date.getTime())) return isoDate;
-  return capitalize(format(date, "LLL yyyy", { locale: es }));
+  return capitalizeFirst(format(date, "LLL yyyy", { locale: es }));
 }
 
 /**
@@ -101,7 +98,7 @@ export function PaymentMonthSheet({
       return {
         iso,
         key,
-        label: capitalize(format(date, "LLL", { locale: es })),
+        label: capitalizeFirst(format(date, "LLL", { locale: es })),
         takenBy,
         disabled: Boolean(takenBy) || isPast || outOfOrder,
         isPast,

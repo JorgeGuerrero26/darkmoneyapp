@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import type { ReactNode } from "react";
 import {
   LayoutAnimation,
@@ -58,7 +59,7 @@ function monthLabel(month: string): string {
   const [year, m] = month.split("-").map(Number);
   if (!year || !m) return month;
   const name = new Intl.DateTimeFormat("es-PE", { month: "long" }).format(new Date(year, m - 1, 1));
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${year}`;
+  return `${capitalizeFirst(name)} ${year}`;
 }
 
 type Props = {

@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -58,7 +59,7 @@ export function HistoryMonthSheet({ detail, currency, onClose, onOpenAll, onOpen
     ? `Te quedó el ${Math.round(detail.savingsRate)}% de lo que entró${netComparison}`
     : `Salió más de lo que entró${netComparison}`;
 
-  return <SummaryDetailSheet title={`${monthName[0].toUpperCase()}${monthName.slice(1)}`} subtitle={subtitle} onClose={onClose} actionLabel={`Ver los ${detail.totalCount} movimientos`} onAction={onOpenAll}>
+  return <SummaryDetailSheet title={capitalizeFirst(monthName)} subtitle={subtitle} onClose={onClose} actionLabel={`Ver los ${detail.totalCount} movimientos`} onAction={onOpenAll}>
     <Text style={[styles.net, { color: month.net >= 0 ? COLORS.income : COLORS.expense }]}>{month.net >= 0 ? "+" : "−"}{formatCurrency(Math.abs(month.net), currency)}</Text>
     <Text style={styles.reading}>{reading}</Text>
 

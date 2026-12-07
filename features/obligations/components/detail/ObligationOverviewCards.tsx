@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import {
   Text,
   TouchableOpacity,
@@ -39,8 +40,6 @@ export type ObligationOverviewCardsStyles = {
   capitalMathTotalValue: StyleProp<TextStyle>;
   sectionTitle: StyleProp<TextStyle>;
 };
-
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 type CapitalOverview = {
   openingAmount: number;
@@ -136,7 +135,7 @@ export function ObligationOverviewCards({
         </Text>
         <ProgressBar percent={capitalOverview.progressPercent} alertPercent={100} style={styles.progress} />
         <Text style={styles.progressLabel}>
-          {capitalize(obligationProgressPaidAdjective(obligation.direction, isSharedViewer))}{" "}
+          {capitalizeFirst(obligationProgressPaidAdjective(obligation.direction, isSharedViewer))}{" "}
           {formatCurrency(
             Math.max(0, capitalOverview.currentPrincipal - obligation.pendingAmount),
             obligation.currencyCode,
