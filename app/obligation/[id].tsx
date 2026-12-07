@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 ﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { mergePreviewAttachments } from "../../lib/attachments/merge-preview-attachments";
 import { useObligationDetailHistoryFilter } from "../../features/obligations/lib/useObligationDetailHistoryFilter";
@@ -867,7 +868,7 @@ function ObligationDetailScreen() {
       errorMode: "throw",
       successMessage: existingLink
         ? "Cuenta asociada actualizada"
-        : `${viewerEventLabel.charAt(0).toUpperCase() + viewerEventLabel.slice(1)} asociado a tu cuenta`,
+        : `${capitalizeFirst(viewerEventLabel)} asociado a tu cuenta`,
       onSuccess: (result) => {
         setLinkingEvent(null);
         setLinkingAccountId(null);
@@ -1324,7 +1325,6 @@ function ObligationDetailScreen() {
         viewerProjectedAccount={viewerProjectedAccount}
         viewerProjectedBalance={viewerProjectedBalance}
         linkingEventImpactCopy={linkingEventImpactCopy}
-        insetBottom={insets.bottom}
         linkIsPending={linkEventMutation.isPending}
         onClose={() => { setLinkingEvent(null); setLinkingAccountId(null); }}
         onSelectAccount={setLinkingAccountId}

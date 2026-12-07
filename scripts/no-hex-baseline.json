@@ -119,12 +119,6 @@
       "match": "'#9DB2DE'"
     }
   ],
-  "components/domain/AttachmentPicker.tsx": [
-    {
-      "line": 530,
-      "match": "\"#000\""
-    }
-  ],
   "components/domain/ObligationAnalyticsModal.styles.ts": [
     {
       "line": 424,

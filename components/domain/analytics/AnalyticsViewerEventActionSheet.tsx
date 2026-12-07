@@ -1,4 +1,4 @@
-import { Modal, Pressable, Text, TouchableOpacity, View } from "react-native";
+import { Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
@@ -40,14 +40,10 @@ export function AnalyticsViewerEventActionSheet({
   onPressRequestDelete,
   onClose,
 }: Props) {
+  if (!selectedViewerEvent) return null;
+
   return (
-    <Modal
-      visible={Boolean(selectedViewerEvent)}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <Pressable style={styles.approvalOverlay} onPress={onClose}>
+    <Pressable style={[styles.approvalOverlay, overlayStyle]} onPress={onClose} accessibilityViewIsModal>
         <View
           style={styles.approvalSheet}
           onStartShouldSetResponder={() => true}
@@ -136,6 +132,9 @@ export function AnalyticsViewerEventActionSheet({
           </TouchableOpacity>
         </View>
       </Pressable>
-    </Modal>
   );
 }
+
+const overlayStyle = StyleSheet.create({
+  layer: { ...StyleSheet.absoluteFillObject, zIndex: 20, elevation: 20 },
+}).layer;

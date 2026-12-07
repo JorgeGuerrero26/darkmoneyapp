@@ -14,21 +14,17 @@ import type { ViewerEventAccountImpactCopy } from "../../../../lib/obligation-vi
 import type { AccountSummary, ObligationEventSummary, ObligationSummary, SharedObligationSummary } from "../../../../types/domain";
 
 export type ViewerLinkAccountSheetStyles = {
-  overlay: StyleProp<ViewStyle>;
-  linkSheet: StyleProp<ViewStyle>;
-  eventMenuHandle: StyleProp<ViewStyle>;
-  linkSheetTitle: StyleProp<TextStyle>;
   linkSheetSub: StyleProp<TextStyle>;
   linkSheetHint: StyleProp<TextStyle>;
-  linkSheetImpactCard: StyleProp<ViewStyle>;
-  linkSheetImpactCardPositive: StyleProp<ViewStyle>;
-  linkSheetImpactCardNegative: StyleProp<ViewStyle>;
-  linkSheetImpactCardNeutral: StyleProp<ViewStyle>;
-  linkSheetImpactTitle: StyleProp<TextStyle>;
-  linkSheetImpactTitlePositive: StyleProp<TextStyle>;
-  linkSheetImpactTitleNegative: StyleProp<TextStyle>;
-  linkSheetImpactTitleNeutral: StyleProp<TextStyle>;
-  linkSheetImpactBody: StyleProp<TextStyle>;
+  linkSheetImpactCard?: StyleProp<ViewStyle>;
+  linkSheetImpactCardPositive?: StyleProp<ViewStyle>;
+  linkSheetImpactCardNegative?: StyleProp<ViewStyle>;
+  linkSheetImpactCardNeutral?: StyleProp<ViewStyle>;
+  linkSheetImpactTitle?: StyleProp<TextStyle>;
+  linkSheetImpactTitlePositive?: StyleProp<TextStyle>;
+  linkSheetImpactTitleNegative?: StyleProp<TextStyle>;
+  linkSheetImpactTitleNeutral?: StyleProp<TextStyle>;
+  linkSheetImpactBody?: StyleProp<TextStyle>;
   linkAccountRow: StyleProp<ViewStyle>;
   linkAccountRowSelected: StyleProp<ViewStyle>;
   linkAccountInfo: StyleProp<ViewStyle>;
@@ -56,8 +52,9 @@ type Props = {
   viewerLinkDelta: number;
   viewerProjectedAccount: AccountSummary | null;
   viewerProjectedBalance: number | null;
-  linkingEventImpactCopy: ViewerEventAccountImpactCopy | null;
-  insetBottom: number;
+  linkingEventImpactCopy?: ViewerEventAccountImpactCopy | null;
+  presentation?: "detail" | "analytics";
+  inline?: boolean;
   linkIsPending: boolean;
   onClose: () => void;
   onSelectAccount: (accountId: number) => void;
@@ -75,33 +72,39 @@ export function ViewerLinkAccountSheet({
   viewerProjectedAccount,
   viewerProjectedBalance,
   linkingEventImpactCopy,
-  insetBottom,
+  presentation = "detail",
+  inline = false,
   linkIsPending,
   onClose,
   onSelectAccount,
   onConfirm,
 }: Props) {
   const submit = onConfirm;
+  const analytics = presentation === "analytics";
   const validationFields = { accountId: selectedAccountField(linkingAccountId, accounts) };
   return (
     <FormFeedbackProvider visible={Boolean(linkingEvent)} resetKey={linkingEvent?.id} busy={linkIsPending} onSubmit={submit} fields={validationFields}>
-    <BottomSheet entranceAnimation="springFade" visible={Boolean(linkingEvent)} onClose={onClose} title={viewerLinkExists ? "Cambiar cuenta asociada" : "Asociar a una cuenta"} snapHeight={0.9} footer={<FormSubmitBar label="Confirmar asociación" onSubmit={submit} loading={linkIsPending}></FormSubmitBar>}>
+    <BottomSheet inline={inline} entranceAnimation="springFade" visible={Boolean(linkingEvent)} onClose={onClose} title={viewerLinkExists ? "Cambiar cuenta asociada" : "Asociar a una cuenta"} snapHeight={0.9} footer={<FormSubmitBar label="Confirmar asociación" onSubmit={submit} loading={linkIsPending}></FormSubmitBar>}>
 
           {linkingEvent && obligation ? (
             <Text style={styles.linkSheetSub}>
-              {linkingEvent.eventType === "payment"
+              {analytics ? null : <>{linkingEvent.eventType === "payment"
                 ? (obligationViewerActsAsCollector(obligation.direction, true) ? "Cobro" : "Pago")
                 : linkingEvent.eventType === "principal_increase"
                   ? (obligation.direction === "receivable" ? "Dinero recibido" : "Prestamo entregado")
-                  : (obligation.direction === "receivable" ? "Devolucion de principal" : "Pago de principal")}{" "}
-              de {formatCurrency(linkingEvent.amount, obligation.currencyCode)}{" "}
+                  : (obligation.direction === "receivable" ? "Devolucion de principal" : "Pago de principal")}{" de "}</>}
+              {formatCurrency(linkingEvent.amount, obligation.currencyCode)}{" "}
               - {format(parseDisplayDate(linkingEvent.eventDate), "d MMM yyyy", { locale: es })}
             </Text>
           ) : null}
           <Text style={styles.linkSheetHint}>
-            {viewerLinkExists
-              ? "Elige la nueva cuenta sobre la que se recalculara este movimiento real."
-              : "Elige la cuenta en la que quieres reflejar este evento como movimiento real."}
+            {analytics
+              ? viewerLinkExists
+                ? "Elige la nueva cuenta en la que se reflejara este movimiento"
+                : "Elige la cuenta en la que se refleja este movimiento"
+              : viewerLinkExists
+                ? "Elige la nueva cuenta sobre la que se recalculara este movimiento real."
+                : "Elige la cuenta en la que quieres reflejar este evento como movimiento real."}
           </Text>
           {linkingEventImpactCopy ? (
             <View
@@ -137,6 +140,8 @@ export function ViewerLinkAccountSheet({
                 linkingAccountId === acc.id && styles.linkAccountRowSelected,
               ]}
               onPress={() => onSelectAccount(acc.id)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: linkingAccountId === acc.id }}
             >
               <View style={styles.linkAccountInfo}>
                 <Text style={styles.linkAccountName}>{acc.name}</Text>

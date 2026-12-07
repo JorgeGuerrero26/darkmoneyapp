@@ -1,3 +1,4 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
 import { DismissibleSheetSurface } from "@jorgeguerrero26/darkcompany-ui-native/controls/DismissibleSheetSurface";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -56,11 +57,31 @@ import { AnalyticsChartBars } from "./analytics/AnalyticsChartBars";
 import { ObligationAnalyticsOverview } from "./analytics/ObligationAnalyticsOverview";
 import { AnalyticsTimeline } from "./analytics/AnalyticsTimeline";
 import { AnalyticsViewerEventActionSheet } from "./analytics/AnalyticsViewerEventActionSheet";
-import { AnalyticsViewerLinkAccountSheet } from "./analytics/AnalyticsViewerLinkAccountSheet";
+import { ViewerLinkAccountSheet, type ViewerLinkAccountSheetStyles } from "../../features/obligations/components/detail/ViewerLinkAccountSheet";
 
 type ChartScope = "6" | "12" | "all";
 type TimelineFilter = "all" | "payments" | "capital";
 type TimelinePerspective = "obligation" | "cash";
+
+const analyticsLinkStyles: ViewerLinkAccountSheetStyles = {
+  linkSheetSub: styles.approvalSub,
+  linkSheetHint: styles.sectionHint,
+  linkAccountRow: styles.approvalAccountRow,
+  linkAccountRowSelected: styles.approvalAccountRowSelected,
+  linkAccountInfo: styles.approvalAccountInfo,
+  linkAccountName: styles.approvalAccountName,
+  linkAccountBalance: styles.approvalAccountBalance,
+  linkAccountCheck: styles.approvalAccountCheck,
+  accountProjectionCard: styles.approvalProjectionCard,
+  accountProjectionTitle: styles.approvalProjectionTitle,
+  accountProjectionRow: styles.approvalProjectionRow,
+  accountProjectionLabel: styles.approvalProjectionLabel,
+  accountProjectionValue: styles.approvalProjectionValue,
+  accountProjectionPositive: styles.approvalProjectionPositive,
+  accountProjectionNegative: styles.approvalProjectionNegative,
+  accountProjectionStrong: styles.approvalProjectionStrong,
+  linkNoAccounts: styles.viewerActionNote,
+};
 
 type Props = {
   visible: boolean;
@@ -248,7 +269,7 @@ export function ObligationAnalyticsModal({ visible, obligation, onClose, onEvent
             },
             onSuccess: (data) => {
               showToast(
-                `${verb.charAt(0).toUpperCase() + verb.slice(1)} registrado en tu cuenta automaticamente`,
+                `${capitalizeFirst(verb)} registrado en tu cuenta automaticamente`,
                 "success",
               );
               if (data?.attachmentSyncError) {
@@ -357,7 +378,7 @@ export function ObligationAnalyticsModal({ visible, obligation, onClose, onEvent
       showToast(
         existingLink
           ? "Cuenta asociada actualizada"
-          : `${verb.charAt(0).toUpperCase() + verb.slice(1)} asociado a tu cuenta`,
+          : `${capitalizeFirst(verb)} asociado a tu cuenta`,
         "success",
       );
       if (result.attachmentSyncError) {
@@ -438,8 +459,21 @@ export function ObligationAnalyticsModal({ visible, obligation, onClose, onEvent
     ? viewerProjectedAccount.currentBalance + viewerLinkDelta
     : null;
 
+  function closeViewerLink() {
+    setLinkingEvent(null);
+    setLinkingAccountId(null);
+  }
+
+  function requestClose() {
+    if (viewerAttachmentPreviewVisible) return setViewerAttachmentPreviewVisible(false);
+    if (linkingEvent) return closeViewerLink();
+    if (viewerDeleteRequestEvent) return setViewerDeleteRequestEvent(null);
+    if (selectedViewerEvent) return setSelectedViewerEvent(null);
+    onClose();
+  }
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={requestClose}>
       <DismissibleSheetSurface
         onClose={onClose}
         backdropContainerStyle={styles.overlay}
@@ -544,7 +578,7 @@ export function ObligationAnalyticsModal({ visible, obligation, onClose, onEvent
       </DismissibleSheetSurface>
 
       <AnalyticsViewerEventActionSheet
-        selectedViewerEvent={selectedViewerEvent}
+        selectedViewerEvent={viewerAttachmentPreviewVisible ? null : selectedViewerEvent}
         currency={currency}
         attachmentsLoading={selectedViewerEventAttachmentsLoading}
         attachmentsCount={selectedViewerEventAttachments.length}
@@ -562,28 +596,33 @@ export function ObligationAnalyticsModal({ visible, obligation, onClose, onEvent
       />
 
       <AttachmentPreviewModal
+        inline
         visible={viewerAttachmentPreviewVisible}
         attachments={selectedViewerEventAttachments}
         onClose={() => setViewerAttachmentPreviewVisible(false)}
         title="Comprobantes del evento"
       />
 
-      <AnalyticsViewerLinkAccountSheet
+      <ViewerLinkAccountSheet
+        inline
+        presentation="analytics"
+        styles={analyticsLinkStyles}
         linkingEvent={linkingEvent}
         linkingAccountId={linkingAccountId}
-        currency={currency}
-        viewerAccounts={viewerAccounts}
-        viewerLinkAlreadyExists={Boolean(linkingEvent && viewerLinkByEventId.get(linkingEvent.id))}
+        obligation={obligation}
+        accounts={viewerAccounts}
+        viewerLinkExists={Boolean(linkingEvent && viewerLinkByEventId.get(linkingEvent.id))}
         viewerProjectedAccount={viewerProjectedAccount}
         viewerProjectedBalance={viewerProjectedBalance}
         viewerLinkDelta={viewerLinkDelta}
         linkIsPending={linkEventMutation.isPending}
         onSelectAccount={setLinkingAccountId}
         onConfirm={handleLinkEvent}
-        onClose={() => { setLinkingEvent(null); setLinkingAccountId(null); }}
+        onClose={closeViewerLink}
       />
 
       <ConfirmDialog
+        inline
         visible={Boolean(viewerDeleteRequestEvent)}
         title="Solicitar eliminacion?"
         body="El propietario recibira una notificacion para aprobar o rechazar la eliminacion de este evento."
