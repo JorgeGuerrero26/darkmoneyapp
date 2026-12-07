@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { Battery, Bell, ChevronDown, Eye } from "lucide-react-native";
+import { Battery, Bell, Eye } from "lucide-react-native";
 import {
   AppState,
   Linking,
@@ -36,7 +36,7 @@ import { useWorkspaceSnapshotQuery, useDashboardAnalyticsQuery } from "../../ser
 import { useMovementPatternsQuery } from "../../services/queries/movement-patterns";
 import { buildPatternMaps } from "../../lib/movement-patterns";
 import { COLORS, EXTENDED_PALETTE, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING, SURFACE } from "../../constants/theme";
-import type { AccountSummary } from "../../types/domain";
+import { SearchableSelectSheet } from "../../components/ui/SearchableSelectSheet";
 
 const Notifications = getNotificationsModule();
 
@@ -98,7 +98,6 @@ function NotificationDetectionScreen() {
     () => new Map(settings.map((setting) => [setting.financialAppKey, setting])),
     [settings],
   );
-  const detectionEnabled = settings.some((setting) => setting.enabled);
   const selectedSetting = accountPickerFor ? settingsByKey.get(accountPickerFor) ?? null : null;
 
   const refreshPermissions = useCallback(async () => {
@@ -358,34 +357,36 @@ function NotificationDetectionScreen() {
         />
       </ScrollView>
 
-      <Modal visible={Boolean(accountPickerFor)} transparent animationType="fade" onRequestClose={() => setAccountPickerFor(null)}>
-        <View style={styles.modalBackdrop}>
-          <Card style={styles.modalCard}>
-            <Text style={styles.title}>Cuenta predeterminada</Text>
-            <Text style={styles.text}>Se usará como primera opción al registrar movimientos detectados.</Text>
-            <ScrollView style={styles.accountList}>
-              {activeAccounts.map((account: AccountSummary) => (
-                <TouchableOpacity
-                  key={account.id}
-                  style={[
-                    styles.accountOption,
-                    selectedSetting?.defaultAccountId === account.id && styles.accountOptionActive,
-                  ]}
-                  onPress={() => {
-                    if (accountPickerFor) patchSetting(accountPickerFor, { defaultAccountId: account.id });
-                    setAccountPickerFor(null);
-                  }}
-                >
-                  <Text style={styles.accountOptionName}>{account.name}</Text>
-                  <Text style={styles.accountOptionMeta}>{account.currencyCode}</Text>
-                </TouchableOpacity>
-              ))}
-              {activeAccounts.length === 0 ? <Text style={styles.text}>No hay cuentas activas.</Text> : null}
-            </ScrollView>
-            <Button label="Cancelar" variant="secondary" onPress={() => setAccountPickerFor(null)} />
-          </Card>
-        </View>
-      </Modal>
+      <SearchableSelectSheet<number | null>
+        visible={Boolean(accountPickerFor)}
+        title="Cuenta predeterminada"
+        options={activeAccounts.map((account) => ({
+          value: account.id,
+          label: account.name,
+          description: account.currencyCode,
+        }))}
+        value={selectedSetting?.defaultAccountId ?? null}
+        onChange={(id) => {
+          if (accountPickerFor && id !== null) patchSetting(accountPickerFor, { defaultAccountId: id });
+        }}
+        onClose={() => setAccountPickerFor(null)}
+        searchable={false}
+        optionVariant="stacked"
+        listStyle={styles.accountList}
+        emptyContent={<Text style={styles.text}>No hay cuentas activas.</Text>}
+        renderStandalone={({ visible, onClose, title, children }) => (
+          <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+            <View style={styles.modalBackdrop}>
+              <Card style={styles.modalCard}>
+                <Text style={styles.title}>{title}</Text>
+                <Text style={styles.text}>Se usará como primera opción al registrar movimientos detectados.</Text>
+                {children}
+                <Button label="Cancelar" variant="secondary" onPress={onClose} />
+              </Card>
+            </View>
+          </Modal>
+        )}
+      />
     </View>
   );
 }
@@ -523,20 +524,6 @@ const styles = StyleSheet.create({
   },
   appTop: { flexDirection: "row", alignItems: "center", gap: SPACING.md },
   appTitle: { color: COLORS.text, fontFamily: FONT_FAMILY.bodySemibold, fontSize: FONT_SIZE.sm },
-  appSubtitle: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.body, fontSize: FONT_SIZE.xs, lineHeight: 17 },
-  accountButton: {
-    minHeight: 48,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    gap: SPACING.xs,
-  },
-  disabledSurface: { opacity: 0.55 },
-  accountLabel: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.bodyMedium, fontSize: FONT_SIZE.xs },
-  accountValueRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACING.sm },
-  accountValue: { flex: 1, color: COLORS.text, fontFamily: FONT_FAMILY.bodySemibold, fontSize: FONT_SIZE.sm },
   modalBackdrop: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.62)",
@@ -545,19 +532,4 @@ const styles = StyleSheet.create({
   },
   modalCard: { maxHeight: "76%", padding: SPACING.md, gap: SPACING.md },
   accountList: { maxHeight: 360 },
-  accountOption: {
-    minHeight: 52,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    justifyContent: "center",
-    gap: 2,
-  },
-  accountOptionActive: {
-    backgroundColor: COLORS.primary + "12",
-    borderWidth: 1,
-    borderColor: COLORS.primary + "55",
-  },
-  accountOptionName: { color: COLORS.text, fontFamily: FONT_FAMILY.bodySemibold, fontSize: FONT_SIZE.sm },
-  accountOptionMeta: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.body, fontSize: FONT_SIZE.xs },
 });

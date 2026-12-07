@@ -11,10 +11,10 @@ export function SearchableSelectSheet<T = number | null>(props: SelectSheetProps
   return <SelectSheet {...props}
     renderBackdrop={() => <SafeBlurView intensity={45} tint="dark" style={StyleSheet.absoluteFillObject} />}
     renderSearchInput={(input) => <TextField {...input} containerStyle={{ alignSelf: "stretch" }} />}
-    renderStandalone={({ children, entranceAnimation, ...presentation }) => (
+    renderStandalone={props.renderStandalone ?? (({ children, entranceAnimation, ...presentation }) => (
       <BottomSheet {...presentation} snapHeight={0.6} scrollEnabled={false} entranceAnimation={entranceAnimation === "springFade" ? "springFade" : "slide"}>
         {children}
       </BottomSheet>
-    )}
+    ))}
   />;
 }

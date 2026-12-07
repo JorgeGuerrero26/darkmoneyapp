@@ -1,3 +1,4 @@
+import { ResourceValueRow } from "@jorgeguerrero26/darkcompany-ui-native/controls/ResourceValueRow";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { ChevronRight } from "lucide-react-native";
 import { useRouter } from "expo-router";
@@ -62,24 +63,13 @@ export function BudgetDetailContributions({ contributions, currencyCode, onSeeAl
       </View>
 
       {visible.map((contribution) => (
-        <Pressable
+        <ResourceValueRow
           key={contribution.movementId}
+          title={contribution.description || "Sin descripción"}
+          subtitle={`${relativeDateLabel(isoToDateStr(contribution.occurredAt), today)}${contribution.accountName ? ` · ${contribution.accountName}` : ""}`}
+          value={formatCurrency(contribution.amountInBudgetCurrency, currencyCode)}
           onPress={() => router.push(`/movement/${contribution.movementId}?from=budget`)}
-          style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-        >
-          <View style={styles.left}>
-            <Text style={styles.description} numberOfLines={1}>
-              {contribution.description || "Sin descripción"}
-            </Text>
-            <Text style={styles.meta} numberOfLines={1}>
-              {relativeDateLabel(isoToDateStr(contribution.occurredAt), today)}
-              {contribution.accountName ? ` · ${contribution.accountName}` : ""}
-            </Text>
-          </View>
-          <Text style={styles.amount}>
-            {formatCurrency(contribution.amountInBudgetCurrency, currencyCode)}
-          </Text>
-        </Pressable>
+        />
       ))}
 
       {contributions.length > COLLAPSED_LIMIT ? (
@@ -131,14 +121,6 @@ const styles = StyleSheet.create({
     borderBottomColor: SURFACE.separator,
   },
   rowPressed: { opacity: 0.6 },
-  left: { flex: 1, gap: 2 },
-  description: {
-    fontFamily: FONT_FAMILY.bodySemibold,
-    fontSize: FONT_SIZE.md,
-    color: COLORS.ink,
-  },
-  meta: { fontFamily: FONT_FAMILY.body, fontSize: FONT_SIZE.xs, color: COLORS.storm },
-  amount: { fontFamily: FONT_FAMILY.heading, fontSize: FONT_SIZE.md, color: COLORS.ink },
   seeAll: { justifyContent: "space-between" },
   /* En gris y con chevrón: es una puerta a otra pantalla, no un dato de la lista. En hueso
      competía con las descripciones de los movimientos, que sí son datos. */

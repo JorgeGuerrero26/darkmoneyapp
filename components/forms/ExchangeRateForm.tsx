@@ -1,10 +1,10 @@
 import { FormFeedbackProvider, FormSubmitBar } from "../../components/ui/FormFeedback";
 import { requiredField, optionalNumberField, parseFormAmountInput } from "../../lib/form-field-rules";
 import { useState } from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { ArrowRight, ChevronDown } from "lucide-react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { ArrowRight } from "lucide-react-native";
 
-import { FieldFeedbackMessage, useFormField } from "../ui/FormFeedback";
+import { InlineSelectField } from "@jorgeguerrero26/darkcompany-ui-native/controls/InlineSelectField";
 import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING, SURFACE } from "../../constants/theme";
 import { TextField } from "../ui/TextField";
 
@@ -17,74 +17,36 @@ type CurrencyPickerProps = {
   exclude?: string;
 };
 
-/**
- * La moneda, en una fila que abre la lista.
- *
- * Eran veinte cápsulas en una fila horizontal —con la séptima cortada por el borde— más un
- * botón "Otro" que descubría un campo de texto. Pasadas seis opciones el control correcto es
- * un selector.
- *
- * La lista se despliega **en su sitio**, no como capa flotante: este formulario se pasa como
- * `children` del sheet, no por su ranura `overlay`, así que una capa absoluta la recortaría el
- * ScrollView.
- */
 function CurrencyPicker({ fieldId, label, value, onChange, options, exclude }: CurrencyPickerProps) {
-  const visible = options.filter((option) => option !== exclude);
-  const [open, setOpen] = useState(false);
-  const [custom, setCustom] = useState(() => (visible.includes(value) ? "" : value));
-
-  const feedback = useFormField(fieldId, () => setOpen(true));
+  const available = options.filter((option) => option !== exclude);
+  const [custom, setCustom] = useState(() => (available.includes(value) ? "" : value));
   return (
-    <View style={styles.pickerWrap}>
-      <Text style={styles.inputLabel}>{label}</Text>
-      <TouchableOpacity
-        style={[styles.selectTrigger, feedback?.kind === "invalid" && { borderColor: COLORS.dangerStrong }]}
-        onPress={() => setOpen((prev) => !prev)}
-        activeOpacity={0.78}
-        accessibilityRole="button"
-        accessibilityLabel={`${label}: ${value || "elegir"}`}
-      >
-        <Text style={[styles.selectValue, !value && styles.selectPlaceholder, feedback?.kind === "missing" && { color: COLORS.warning }]}>{feedback?.kind === "missing" ? feedback.message : value || "Elegir"}</Text>
-        <ChevronDown size={16} color={COLORS.storm} />
-      </TouchableOpacity>
-
-      <FieldFeedbackMessage feedback={feedback?.kind === "invalid" ? feedback : null} />
-      {open ? (
-        <View style={styles.selectList}>
-          <ScrollView style={styles.selectScroll} nestedScrollEnabled keyboardShouldPersistTaps="handled">
-            {visible.map((option) => (
-              <TouchableOpacity
-                key={option}
-                style={styles.selectOption}
-                onPress={() => {
-                  onChange(option);
-                  setCustom("");
-                  setOpen(false);
-                }}
-                activeOpacity={0.78}
-              >
-                <Text style={[styles.selectOptionText, option === value && styles.selectOptionActive]}>
-                  {option}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-          <TextField
-            style={styles.input}
-            placeholder="Otra (ej. JPY)"
-            placeholderTextColor={COLORS.storm}
-            value={custom}
-            onChangeText={(next) => {
-              const upper = next.toUpperCase();
-              setCustom(upper);
-              onChange(upper);
-            }}
-            autoCapitalize="characters"
-            maxLength={3}
-          />
-        </View>
-      ) : null}
-    </View>
+    <InlineSelectField
+      fieldId={fieldId}
+      label={label}
+      value={value}
+      displayValue={value}
+      options={available.map((code) => ({ value: code, label: code }))}
+      onChange={(code) => {
+        onChange(code);
+        setCustom("");
+      }}
+      footer={(
+        <TextField
+          style={styles.input}
+          placeholder="Otra (ej. JPY)"
+          placeholderTextColor={COLORS.storm}
+          value={custom}
+          onChangeText={(next) => {
+            const upper = next.toUpperCase();
+            setCustom(upper);
+            onChange(upper);
+          }}
+          autoCapitalize="characters"
+          maxLength={3}
+        />
+      )}
+    />
   );
 }
 type Props = {
@@ -199,25 +161,6 @@ const styles = StyleSheet.create({
   pairRow: { flexDirection: "row", alignItems: "flex-start", gap: SPACING.sm },
   pairInputWrap: { flex: 1 },
   arrowWrap: { paddingTop: SPACING.xxl + SPACING.xs / 2 },
-  selectTrigger: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: SPACING.md,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: SURFACE.cardBorder,
-    backgroundColor: SURFACE.card,
-  },
-  selectValue: { fontFamily: FONT_FAMILY.bodySemibold, fontSize: FONT_SIZE.md, color: COLORS.ink },
-  selectPlaceholder: { color: COLORS.storm, fontFamily: FONT_FAMILY.body },
-  selectList: { marginTop: SPACING.xs, gap: SPACING.xs },
-  selectScroll: { maxHeight: 180 },
-  selectOption: { minHeight: 40, justifyContent: "center", paddingHorizontal: SPACING.md },
-  selectOptionText: { fontFamily: FONT_FAMILY.body, fontSize: FONT_SIZE.sm, color: COLORS.fog },
-  selectOptionActive: { color: COLORS.ink, fontFamily: FONT_FAMILY.bodySemibold },
-  pickerWrap: { gap: SPACING.xs + 2 },
   inputLabel: {
     fontFamily: FONT_FAMILY.bodySemibold,
     fontSize: FONT_SIZE.xs,

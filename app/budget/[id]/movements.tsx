@@ -1,5 +1,8 @@
+import { capitalizeFirst } from "@jorgeguerrero26/darkcompany-core";
+import { ResourceValueRow } from "@jorgeguerrero26/darkcompany-ui-native/controls/ResourceValueRow";
+import { ResourceSectionList } from "../../../components/ui/ResourceSectionList";
 import { useCallback, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { format } from "date-fns";
@@ -14,17 +17,18 @@ import { buildBudgetMovementDays, budgetMovementsTail } from "../../../features/
 import { expectedPace } from "../../../features/budgets/lib/budgetRules";
 import { useBudgetScopeMovementsQuery } from "../../../services/queries/budget-analytics";
 import { useWorkspaceSnapshotQuery } from "../../../services/queries/workspace-data";
-import { applyBudgetComputedMetrics, buildBudgetMetricsMap } from "../../../lib/budget-metrics";
+import { applyBudgetComputedMetrics, buildBudgetMetricsMap, type BudgetContribution } from "../../../lib/budget-metrics";
 import { useAuth } from "../../../lib/auth-context";
 import { useWorkspace } from "../../../lib/workspace-context";
 import { relativeDateLabel } from "../../../lib/calendar";
 import { isoToDateStr, parseDisplayDate, todayPeru } from "../../../lib/date";
 import { useOriginBackNavigation } from "../../../hooks/useOriginBackNavigation";
 import { useUiStore } from "../../../store/ui-store";
-import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING, SURFACE } from "../../../constants/theme";
+import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING } from "../../../constants/theme";
 
 /** Cuántos se ven de entrada. El resto se pide, con sus cifras dichas. */
 const VISIBLE = 6;
+const NO_CONTRIBUTIONS: BudgetContribution[] = [];
 
 /**
  * Los movimientos de un presupuesto, en su propia pantalla.
@@ -84,7 +88,7 @@ function BudgetMovementsScreen() {
     [budget?.currencyCode],
   );
 
-  const contributions = analytics?.contributions ?? [];
+  const contributions = analytics?.contributions ?? NO_CONTRIBUTIONS;
   const { days, rest } = useMemo(
     () => buildBudgetMovementDays(contributions, isoToDateStr, expanded ? contributions.length : VISIBLE),
     [contributions, expanded],
@@ -111,69 +115,67 @@ function BudgetMovementsScreen() {
             <SkeletonCard />
           </SkeletonList>
         ) : (
-          <ScrollView contentContainerStyle={styles.content}>
-            {/* El mismo encabezado del detalle: sin esto, en dos scrolls la pantalla se lee como
-                la lista general y los subtotales pasan a significar otra cosa. */}
-            <View style={styles.head}>
-              <View style={styles.amountRow}>
-                <Text style={[styles.spent, over && styles.spentOver]}>{money(budget.spentAmount)}</Text>
-                <Text style={styles.limit}>
-                  de {money(budget.limitAmount)} · {contributions.length} movimiento
-                  {contributions.length === 1 ? "" : "s"}
-                </Text>
-              </View>
-              <View style={styles.track}>
-                <View
-                  style={[styles.fill, { width: `${Math.min(100, Math.max(0, percent))}%` }, over && styles.fillOver]}
-                />
-                {!over && pace > 0 && pace < 1 ? (
-                  <View style={[styles.pace, { left: `${pace * 100}%` }]} />
-                ) : null}
-              </View>
-            </View>
-
-            {days.map((day) => (
-              <View key={day.date}>
-                <View style={styles.dayHeader}>
-                  <Text style={styles.dayLabel}>{relativeDateLabel(day.date, today)}</Text>
-                  <Text style={styles.daySubtotal}>{money(day.subtotal)}</Text>
+          <ResourceSectionList<BudgetContribution>
+            sections={days.map((day) => ({
+              key: day.date,
+              label: relativeDateLabel(day.date, today),
+              trailing: money(day.subtotal),
+              data: day.movements,
+            }))}
+            keyExtractor={(item) => String(item.movementId)}
+            loading={{ isLoading: false }}
+            empty={null}
+            animateItems={false}
+            bottomPadding={SPACING.xxl}
+            sectionSeparatorHeight={0}
+            contentContainerStyle={styles.content}
+            listHeaderComponent={(
+              <View style={styles.head}>
+                <View style={styles.amountRow}>
+                  <Text style={[styles.spent, over && styles.spentOver]}>{money(budget.spentAmount)}</Text>
+                  <Text style={styles.limit}>
+                    de {money(budget.limitAmount)} · {contributions.length} movimiento
+                    {contributions.length === 1 ? "" : "s"}
+                  </Text>
                 </View>
-                {day.movements.map((movement) => (
-                  <Pressable
-                    key={movement.movementId}
-                    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-                    onPress={() => router.push(`/movement/${movement.movementId}?from=budget`)}
-                  >
-                    <View style={styles.left}>
-                      <Text style={styles.description} numberOfLines={1}>
-                        {movement.description || "Sin descripción"}
-                      </Text>
-                      {movement.accountName ? (
-                        <Text style={styles.meta} numberOfLines={1}>{movement.accountName}</Text>
-                      ) : null}
-                    </View>
-                    <Text style={styles.amount}>{money(movement.amountInBudgetCurrency)}</Text>
-                  </Pressable>
-                ))}
+                <View style={styles.track}>
+                  <View
+                    style={[styles.fill, { width: `${Math.min(100, Math.max(0, percent))}%` }, over && styles.fillOver]}
+                  />
+                  {!over && pace > 0 && pace < 1 ? (
+                    <View style={[styles.pace, { left: `${pace * 100}%` }]} />
+                  ) : null}
+                </View>
               </View>
-            ))}
-
-            {/* La cola dice sus cifras, y cuadran con el total de arriba: un número que crece al
-                desplazarse no se puede comprobar contra nada. */}
-            {tail ? (
-              <Pressable onPress={() => setExpanded(true)} style={({ pressed }) => [styles.tail, pressed && styles.rowPressed]}>
+            )}
+            renderSectionHeader={(section) => (
+              <View style={styles.dayHeader}>
+                <Text style={styles.dayLabel}>{section.label}</Text>
+                <Text style={styles.daySubtotal}>{section.trailing}</Text>
+              </View>
+            )}
+            renderItem={({ item }) => (
+              <ResourceValueRow
+                title={item.description || "Sin descripción"}
+                subtitle={item.accountName}
+                value={money(item.amountInBudgetCurrency)}
+                onPress={() => router.push(`/movement/${item.movementId}?from=budget`)}
+              />
+            )}
+            listFooterComponent={tail ? (
+              <Pressable
+                onPress={() => setExpanded(true)}
+                style={({ pressed }) => [styles.tail, pressed && styles.rowPressed]}
+                accessibilityRole="button"
+              >
                 <Text style={styles.tailText}>{tail}</Text>
               </Pressable>
             ) : null}
-          </ScrollView>
+          />
         )
       }
     />
   );
-}
-
-function capitalizeFirst(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 const styles = StyleSheet.create({
@@ -208,20 +210,7 @@ const styles = StyleSheet.create({
   },
   dayLabel: { fontFamily: FONT_FAMILY.bodyMedium, fontSize: FONT_SIZE.sm, color: COLORS.storm },
   daySubtotal: { fontFamily: FONT_FAMILY.heading, fontSize: FONT_SIZE.sm, color: COLORS.storm },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.md,
-    minHeight: 56,
-    paddingVertical: SPACING.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: SURFACE.separator,
-  },
   rowPressed: { opacity: 0.6 },
-  left: { flex: 1, gap: 2 },
-  description: { fontFamily: FONT_FAMILY.bodySemibold, fontSize: FONT_SIZE.md, color: COLORS.ink },
-  meta: { fontFamily: FONT_FAMILY.body, fontSize: FONT_SIZE.xs, color: COLORS.storm },
-  amount: { fontFamily: FONT_FAMILY.heading, fontSize: FONT_SIZE.md, color: COLORS.ink },
   tail: { paddingVertical: SPACING.lg },
   /* No va en el gris de deshabilitado: lleva una cifra que el propio texto pide verificar. */
   tailText: { fontFamily: FONT_FAMILY.body, fontSize: FONT_SIZE.sm, color: "#8E877C" },

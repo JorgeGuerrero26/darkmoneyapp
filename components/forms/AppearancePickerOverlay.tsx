@@ -1,9 +1,7 @@
 import type { ComponentType } from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { X } from "lucide-react-native";
+import { AppearanceOverlay } from "@jorgeguerrero26/darkcompany-ui-native/controls/AppearanceOverlay";
 
-import { SafeBlurView } from "../ui/SafeBlurView";
-import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING, SURFACE } from "../../constants/theme";
+import { COLORS } from "../../constants/theme";
 
 /**
  * Seis tonos, todos del sistema.
@@ -49,117 +47,25 @@ type Props = {
  * selector hermano no llegaría a aparecer.
  */
 export function AppearancePickerOverlay({
-  visible,
-  onClose,
   title = "Apariencia",
-  color,
-  onColorChange,
   icon,
-  onIconChange,
   iconOptions,
-  isIconSelected = (optionKey, current) => optionKey === current,
+  isIconSelected = (key, current) => key === current,
+  ...props
 }: Props) {
-  if (!visible) return null;
-
   return (
-    <View style={styles.root}>
-      <SafeBlurView intensity={45} tint="dark" style={StyleSheet.absoluteFillObject} />
-      <TouchableOpacity style={styles.backdrop} onPress={onClose} activeOpacity={1} />
-      <View style={styles.card}>
-        <View style={styles.header}>
-          <Text style={styles.title}>{title}</Text>
-          <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-            <X size={18} color={COLORS.storm} />
-          </TouchableOpacity>
-        </View>
-
-        <Text style={styles.label}>Color</Text>
-        <View style={styles.colorRow}>
-          {CATEGORY_COLOR_CHOICES.map((choice) => (
-            <TouchableOpacity
-              key={choice}
-              style={[styles.colorDot, { backgroundColor: choice }, color === choice && styles.colorDotActive]}
-              onPress={() => onColorChange(choice)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: color === choice }}
-            />
-          ))}
-        </View>
-
-        <Text style={styles.label}>Ícono</Text>
-        <ScrollView style={styles.iconScroll} keyboardShouldPersistTaps="handled">
-          <View style={styles.iconGrid}>
-            {iconOptions.map(({ key, Icon }) => {
-              const selected = isIconSelected(key, icon);
-              return (
-                <TouchableOpacity
-                  key={key}
-                  style={[styles.iconBtn, selected && styles.iconBtnActive]}
-                  onPress={() => onIconChange(key)}
-                  accessibilityLabel={`Ícono ${key}`}
-                  accessibilityState={{ selected }}
-                >
-                  <Icon size={22} color={selected ? color : COLORS.fog} strokeWidth={2} />
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </ScrollView>
-      </View>
-    </View>
+    <AppearanceOverlay
+      {...props}
+      title={title}
+      colorLabel="Color"
+      iconLabel="Ícono"
+      closeLabel="Cerrar"
+      colors={CATEGORY_COLOR_CHOICES}
+      icons={iconOptions.map((option) => ({
+        ...option,
+        label: `Ícono ${option.key}`,
+        selected: isIconSelected(option.key, icon),
+      }))}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 20,
-    elevation: 20,
-    justifyContent: "flex-end",
-  },
-  backdrop: { ...StyleSheet.absoluteFillObject },
-  card: {
-    backgroundColor: SURFACE.sheet,
-    borderTopLeftRadius: RADIUS.sheet,
-    borderTopRightRadius: RADIUS.sheet,
-    padding: SPACING.xl,
-    paddingBottom: SPACING.xxxl,
-    gap: SPACING.sm,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  title: { fontFamily: FONT_FAMILY.heading, fontSize: FONT_SIZE.lg, color: COLORS.ink },
-  label: {
-    fontFamily: FONT_FAMILY.bodySemibold,
-    fontSize: FONT_SIZE.xs,
-    color: COLORS.storm,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginTop: SPACING.sm,
-  },
-  colorRow: { flexDirection: "row", gap: SPACING.sm },
-  colorDot: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 2,
-    borderColor: "transparent",
-  },
-  colorDotActive: { borderColor: COLORS.ink, borderWidth: 3 },
-  iconScroll: { maxHeight: 220 },
-  iconGrid: { flexDirection: "row", flexWrap: "wrap", gap: SPACING.sm },
-  iconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.md,
-    backgroundColor: SURFACE.card,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    borderColor: "transparent",
-  },
-  iconBtnActive: { borderColor: COLORS.ink },
-});
