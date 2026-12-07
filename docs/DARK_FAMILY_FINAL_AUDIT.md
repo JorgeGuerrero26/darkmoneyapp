@@ -64,3 +64,23 @@ El lint global conserva los 34 errores de configuración de `import/first` regis
 El 4 de diciembre de 2026, el usuario confirmó que probó la OTA de `preview` en su teléfono y que funcionó bien. Se registra como una prueba general de funcionamiento. [Registro de publicación](DARK_FAMILY_MIGRATION_RESULT.md#ota-de-la-modularización-móvil-2026-12-01)
 
 La matriz de pruebas dirigidas cubre edición en mitad de la cifra, foco programático, teclado, VoiceOver/TalkBack, mensajes de error, reautenticación y hosts de las hojas. Para los gestos en iOS, la referencia es el [protocolo de swipe](swipe-audit-2026-09-26.md) con filas 1, 2 y 4 tras varios ciclos Movimientos → Cuentas → Movimientos, con y sin scroll, fila abierta y regreso desde segundo plano.
+
+## Seguimiento de la segunda auditoría (2026-12-07)
+
+| Hallazgo | Implementación |
+| --- | --- |
+| Capas de Analítica de obligaciones | Menú del evento, visor, asociación de cuenta y confirmación se presentan dentro del mismo `Modal`. El cierre del host actúa primero sobre la capa activa. El visor puede volver a las acciones del evento conservando su selección. |
+| Movimientos de Presupuestos | La lista completa se virtualiza con `ResourceSectionList`. Conserva el encabezado con ritmo, los subtotales por día, la expansión y las rutas de origen. La vista previa usa la misma fila `ResourceValueRow`. |
+| Selectores propios | Tipos de cambio usa `InlineSelectField` y conserva el campo manual de tres caracteres y la exclusión de la moneda opuesta. Detección de notificaciones usa `SelectSheet` en su modal centrado y conserva nombre, moneda y selección por ID. |
+| Asociación duplicada | Detalle y Analítica montan `ViewerLinkAccountSheet` y comparten selección, validación y presentación de la proyección. Los importes, reglas de cuenta y contexto de obligación se calculan en DarkMoney. |
+| Apariencia y comprobantes | DarkCompanyUI contiene la cuadrícula de apariencia, miniaturas, progreso, opciones de origen y el visor con zoom. `SheetOverlay` evita presentar otra hoja nativa al añadir o quitar un adjunto desde un formulario. Los permisos, URLs firmadas, subida, borrado, invalidación y copias siguen en el producto. |
+| Utilidades y fronteras | Core comparte `capitalizeFirst` en las etiquetas de UI. La copia del estado offline conserva su formateador local para el runner CommonJS. El detector de dependencias analiza el AST y cubre importación dinámica y `require()`. |
+
+Core, UI nativa y UI web pasan a 0.9.0. Tokens conserva 0.7.0. DarkMoneyApp y DarkFit consumen archivos generados por el flujo de empaquetado, con lock e integridad SHA-256.
+
+### Verificación de esta tanda
+
+- DarkMoneyApp pasó TypeScript, las 260 suites y 1.995 pruebas Jest, las 66 pruebas offline y las 5 del publicador OTA. Las pruebas nuevas abarcan el host único y Atrás, elección de valores tipados, host de selector personalizado y transporte de adjuntos simulado.
+- Los exports iOS y Android de DarkMoneyApp pasaron la validación de rutas, las 32 fuentes y los 63 recursos por plataforma.
+- DarkCompanyUI pasó TypeScript, 43 pruebas Vitest y 7 verificaciones de generación y fronteras. DarkFit pasó TypeScript, 245 pruebas y build de producción. Ambos starters se instalaron de forma independiente y generaron sus paquetes de producción.
+- La prueba general en teléfono del 4 de diciembre corresponde a la entrega anterior. Para esta tanda queda por ejecutar la prueba física de Analítica → Acciones → Comprobantes → Volver, añadir y quitar adjuntos desde formularios, teclado en los selectores, expansión de Presupuestos y el protocolo de swipe en iOS tras cambiar de pestaña.

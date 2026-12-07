@@ -171,3 +171,7 @@ Publicada desde `main`, commit `a5342fd8`, al canal y rama `preview`. Expo confi
 - [Runtime 1.2.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/f6cb30cf-0056-47f2-9c3e-903254eb739f)
 
 Pasaron las cinco pruebas del publicador y la validación de rutas requeridas, 32 fuentes y 63 recursos por plataforma y runtime. El SHA-256 de `app.json` coincidió antes y después de publicar. El 4 de diciembre de 2026, el usuario confirmó que probó la OTA en su teléfono y que funcionó bien.
+
+## Segunda auditoría y adopción 0.9.0 (2026-12-07)
+
+Se consolidaron el host de los modales de Analítica, los selectores de monedas y detección, la lista completa de movimientos de un presupuesto, las hojas de asociación de cuentas y la presentación de apariencia y comprobantes. DarkCompanyUI reforzó la comprobación de fronteras y ambos consumidores actualizaron sus paquetes distribuidos. La validación de software y el protocolo de prueba física de esta tanda constan en la [auditoría de cierre](DARK_FAMILY_FINAL_AUDIT.md#seguimiento-de-la-segunda-auditoría-2026-12-07).
