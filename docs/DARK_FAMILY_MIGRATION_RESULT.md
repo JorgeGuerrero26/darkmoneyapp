@@ -175,3 +175,12 @@ Pasaron las cinco pruebas del publicador y la validación de rutas requeridas, 3
 ## Segunda auditoría y adopción 0.9.0 (2026-12-07)
 
 Se consolidaron el host de los modales de Analítica, los selectores de monedas y detección, la lista completa de movimientos de un presupuesto, las hojas de asociación de cuentas y la presentación de apariencia y comprobantes. DarkCompanyUI reforzó la comprobación de fronteras y ambos consumidores actualizaron sus paquetes distribuidos. La validación de software y el protocolo de prueba física de esta tanda constan en la [auditoría de cierre](DARK_FAMILY_FINAL_AUDIT.md#seguimiento-de-la-segunda-auditoría-2026-12-07).
+
+### OTA de la segunda auditoría (2026-12-07)
+
+Publicada desde `main`, commit `4f92369d`, al canal y rama `preview` para iOS y Android.
+
+- [Runtime 1.3.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/1f8d7820-85d3-475a-ad17-af48e416631f)
+- [Runtime 1.2.0](https://expo.dev/accounts/adriangmori/projects/darkmoney/updates/db019c21-7b7a-4b7f-a5e5-c10f62d56dfa)
+
+Pasaron las cinco pruebas del publicador y la validación de rutas, 32 fuentes y 63 recursos por plataforma en ambos runtimes. `app.json` conservó su SHA-256. La prueba de esta OTA en teléfono sigue pendiente.
