@@ -1,4 +1,19 @@
 import type { ObligationShareSummary } from "../types/domain";
+import { emailField } from "./form-field-rules";
+
+export function obligationInviteEmailField(value: string, optional = false) {
+  const field = emailField(value, optional);
+  const email = value.trim().toLowerCase();
+
+  return {
+    ...field,
+    missing: field.missing ? "Escribe el correo del destinatario" : null,
+    invalid: email.endsWith("@gmail.comj") && !field.invalid
+      ? "Revisa el dominio. ¿Quisiste escribir gmail.com?"
+      : field.invalid,
+    serverKeys: ["invited_email"],
+  };
+}
 
 /** Estado del bloque de invitación en el editor (correo + mensaje). */
 export type ShareInviteFormState = {

@@ -1,10 +1,9 @@
-import { FormFeedbackProvider, FormSubmitBar } from "../../../../components/ui/FormFeedback";
-import { requiredField } from "../../../../lib/form-field-rules";
 import { Text, View, type StyleProp, type ViewStyle, type TextStyle } from "react-native";
 
 import { BottomSheet } from "../../../../components/ui/BottomSheet";
-
+import { FormFeedbackProvider, FormSubmitBar } from "../../../../components/ui/FormFeedback";
 import { Input } from "../../../../components/ui/Input";
+import { obligationInviteEmailField } from "../../../../lib/obligation-share";
 
 export type ShareInviteBottomSheetStyles = {
   shareSheet: StyleProp<ViewStyle>;
@@ -17,7 +16,7 @@ type Props = {
   shareEmail: string;
   isSubmitting: boolean;
   onChangeEmail: (value: string) => void;
-  onSubmit: () => void;
+  onSubmit: () => Promise<void>;
   onClose: () => void;
 };
 
@@ -31,30 +30,41 @@ export function ShareInviteBottomSheet({
   onClose,
 }: Props) {
   return (
-    <FormFeedbackProvider visible={visible} busy={isSubmitting} fields={{ shareEmail: requiredField(shareEmail, "Escribe el correo", /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shareEmail.trim()) ? null : "Escribe un correo válido") }} onSubmit={onSubmit}>
-
-    <BottomSheet
+    <FormFeedbackProvider
       visible={visible}
-      onClose={onClose}
-      title="Compartir obligación"
-      snapHeight={0.42}
-      footer={<FormSubmitBar label="Enviar invitación" onSubmit={onSubmit} loading={isSubmitting} />}
+      busy={isSubmitting}
+      fields={{ shareEmail: obligationInviteEmailField(shareEmail) }}
+      onSubmit={onSubmit}
     >
-      <View style={styles.shareSheet}>
-        <Text style={styles.shareSheetSub}>
-          La otra parte podra ver el estado y registrar pagos
-        </Text>
-        <Input fieldId="shareEmail"
-          label="Correo del destinatario"
-          value={shareEmail}
-          onChangeText={onChangeEmail}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          placeholder="correo@ejemplo.com"
-        />
-
-      </View>
-    </BottomSheet>
+      <BottomSheet
+        visible={visible}
+        onClose={onClose}
+        title="Compartir obligación"
+        footer={
+          <FormSubmitBar
+            label="Enviar invitación"
+            failureTitle="No se pudo enviar la invitación"
+            onSubmit={onSubmit}
+            loading={isSubmitting}
+          />
+        }
+      >
+        <View style={styles.shareSheet}>
+          <Text style={styles.shareSheetSub}>
+            La otra parte podrá ver el estado y registrar pagos
+          </Text>
+          <Input
+            fieldId="shareEmail"
+            label="Correo del destinatario"
+            value={shareEmail}
+            onChangeText={onChangeEmail}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="correo@ejemplo.com"
+          />
+        </View>
+      </BottomSheet>
     </FormFeedbackProvider>
   );
 }

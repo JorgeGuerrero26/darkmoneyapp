@@ -1,5 +1,5 @@
 import { FormFeedbackProvider, FormSubmitBar } from "../../../components/ui/FormFeedback";
-import { requiredField } from "../../../lib/form-field-rules";
+import { obligationInviteEmailField } from "../../../lib/obligation-share";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 
@@ -19,7 +19,7 @@ type Props = {
   message: string;
   onChangeMessage: (value: string) => void;
   sending: boolean;
-  onSend: () => void;
+  onSend: () => Promise<void>;
   /** Irse sin invitar a nadie. */
   onDismiss: () => void;
 };
@@ -61,7 +61,7 @@ export function ObligationCreatedSheet({
   if (!visible) return null;
 
   return (
-    <FormFeedbackProvider visible={visible} busy={sending} fields={{ email: requiredField(email, "Escribe el correo", /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? null : "Escribe un correo válido") }} onSubmit={onSend}>
+    <FormFeedbackProvider visible={visible} busy={sending} fields={{ email: obligationInviteEmailField(email) }} onSubmit={onSend}>
 
     <View style={styles.root}>
       <SafeBlurView intensity={45} tint="dark" style={StyleSheet.absoluteFillObject} />
@@ -107,7 +107,7 @@ export function ObligationCreatedSheet({
           Nada se envía hasta que toques Enviar invitación. La obligación ya está guardada.
         </Text>
 
-        <FormSubmitBar label="Enviar invitación" onSubmit={onSend} loading={sending} />
+        <FormSubmitBar label="Enviar invitación" failureTitle="No se pudo enviar la invitación" onSubmit={onSend} loading={sending} />
         <TouchableOpacity
           style={styles.dismiss}
           onPress={onDismiss}

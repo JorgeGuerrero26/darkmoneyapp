@@ -2,7 +2,7 @@ import { OfflineNotice } from "../ui/OfflineNotice";
 import { useOfflineLocalReady } from "../../lib/offline/react";
 import { ObligationInviteFields } from "../../features/obligations/components/ObligationInviteFields";
 import { FormFeedbackProvider, FormSubmitBar } from "../ui/FormFeedback";
-import { requiredField, positiveAmountField, dateField, emailField, parseFormAmountInput, selectedAccountField } from "../../lib/form-field-rules";
+import { requiredField, positiveAmountField, dateField, parseFormAmountInput, selectedAccountField } from "../../lib/form-field-rules";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "expo-router";
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
@@ -20,7 +20,7 @@ import { useToast } from "../../hooks/useToast";
 import { useHaptics } from "../../hooks/useHaptics";
 import { useWorkspaceSnapshotQuery } from "../../services/queries/workspace-data";
 import { useCreateObligationMutation, useCreatePrincipalAdjustmentMutation, useUpdateObligationMutation, useCreateObligationShareInviteMutation, useUnlinkObligationShareMutation, useObligationActiveShareQuery, type ObligationFormInput } from "../../services/queries/obligations";
-import { shouldResendShareInvite } from "../../lib/obligation-share";
+import { obligationInviteEmailField, shouldResendShareInvite } from "../../lib/obligation-share";
 import { offlineRuntime } from "../../lib/offline/instance";
 import { waitUntilSent } from "../../lib/offline/ensure-sent";
 import { sortByName } from "../../lib/sort-locale";
@@ -701,7 +701,7 @@ export function ObligationForm({ visible, onClose, onSuccess, editObligation, on
       settlementAccountId: { ...selectedAccountField(settlementAccountId, activeAccountsSorted, true), reveal: () => setDetailsOpen(true), open: () => setSettlementOpen(true) },
       description: { value: description, reveal: () => setDetailsOpen(true) },
       notes: { value: notes, reveal: () => setDetailsOpen(true) },
-      shareEmail: { ...emailField(shareEmail, true), serverKeys: ["invited_email"], reveal: () => setReassignExpanded(true) },
+      shareEmail: { ...obligationInviteEmailField(shareEmail, true), reveal: () => setReassignExpanded(true) },
       shareMessage: { value: shareMessage, reveal: () => setReassignExpanded(true) },
   };
 
