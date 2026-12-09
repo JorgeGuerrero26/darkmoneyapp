@@ -10,7 +10,7 @@ import {
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { supabase } from "../../lib/supabase";
+import { useOriginBackNavigation } from "../../hooks/useOriginBackNavigation";
 import { useAuth } from "../../lib/auth-context";
 import { humanizeError } from "../../lib/errors";
 import {
@@ -24,19 +24,12 @@ import { ScreenHeader } from "../layout/ScreenHeader";
 import { formatCurrency } from "../ui/AmountDisplay";
 import { useToast } from "../../hooks/useToast";
 import { COLORS, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACING } from "../../constants/theme";
-
-type InvitePreview = {
-  title: string;
-  direction: string;
-  counterparty: string;
-  currencyCode: string;
-  principalAmount: number;
-  currentPrincipalAmount?: number;
-  pendingAmount: number;
-  status?: "pending" | "accepted" | "declined";
-  ownerDisplayName?: string | null;
-  message?: string | null;
-};
+import {
+  loadObligationInvite,
+  ObligationInvitePreviewError,
+  respondToObligationInvite,
+  type ObligationInvitePreview,
+} from "../../services/obligation-invites";
 
 type Props = {
   token: string;
@@ -46,12 +39,17 @@ export function ObligationInviteFlow({ token }: Props) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { session } = useAuth();
+  const { session, isLoading: isAuthLoading } = useAuth();
+  const { handleBack } = useOriginBackNavigation({
+    defaultRoute: session ? "/notifications" : "/(auth)/login",
+  });
   const { showToast, showErrorToast } = useToast();
 
   const [isLoading, setIsLoading] = useState(true);
-  const [invite, setInvite] = useState<InvitePreview | null>(null);
-  const [error, setError] = useState<string | undefined>();
+  const [invite, setInvite] = useState<ObligationInvitePreview | null>(null);
+  const [loadError, setLoadError] = useState<ObligationInvitePreviewError | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isAccepting, setIsAccepting] = useState(false);
   const [isDeclining, setIsDeclining] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -59,46 +57,45 @@ export function ObligationInviteFlow({ token }: Props) {
   const [declined, setDeclined] = useState(false);
 
   useEffect(() => {
-    if (!token) return;
-    void loadInvite();
-  }, [token]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadObligationInvite(token, signal).then((preview) => {
+      if (signal.aborted) return;
+      setInvite(preview);
+      setAlreadyAccepted(preview.status === "accepted");
+    }).catch((error: unknown) => {
+      if (signal.aborted) return;
+      setLoadError(error instanceof ObligationInvitePreviewError
+        ? error
+        : new ObligationInvitePreviewError(humanizeError(error), true));
+    }).finally(() => {
+      if (!signal.aborted) setIsLoading(false);
+    });
+    return () => controller.abort();
+  }, [loadAttempt, token]);
 
-  async function loadInvite() {
-    if (!supabase) return;
+  useEffect(() => {
+    if (!accepted) return;
+    const timer = setTimeout(() => router.replace("/(app)/obligations"), 1500);
+    return () => clearTimeout(timer);
+  }, [accepted, router]);
+
+  function retryLoad() {
     setIsLoading(true);
-    setError(undefined);
-    try {
-      const { data, error: fnError } = await supabase.functions.invoke<{
-        ok: boolean;
-        error?: string;
-        invite?: InvitePreview;
-      }>("obligation-share-invite-details", { body: { token } });
-      if (fnError) throw fnError;
-      if (!data?.ok) throw new Error(data?.error ?? "Invitación inválida");
-      setInvite(data.invite ?? null);
-      setAlreadyAccepted(data.invite?.status === "accepted");
-    } catch (err: unknown) {
-      setError(humanizeError(err));
-    } finally {
-      setIsLoading(false);
-    }
+    setLoadError(null);
+    setLoadAttempt((attempt) => attempt + 1);
   }
 
   async function handleAccept() {
-    if (!supabase) return;
     if (!session) {
       await setPendingObligationInviteToken(token);
       router.replace("/(auth)/login");
       return;
     }
+    setActionError(null);
     setIsAccepting(true);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke<{
-        ok: boolean;
-        error?: string;
-        alreadyAccepted?: boolean;
-      }>("accept-obligation-share", { body: { token } });
-      if (fnError) throw fnError;
+      const data = await respondToObligationInvite(token, "accept");
       if (!data?.ok && !data?.alreadyAccepted) {
         throw new Error(data?.error ?? "Error al aceptar");
       }
@@ -115,9 +112,8 @@ export function ObligationInviteFlow({ token }: Props) {
       }
       showToast("Acceso concedido", "success");
       setAccepted(true);
-      setTimeout(() => router.replace("/(app)/obligations"), 1500);
     } catch (err: unknown) {
-      setError(humanizeError(err));
+      setActionError(humanizeError(err));
       showErrorToast("No se pudo aceptar la invitación", err);
     } finally {
       setIsAccepting(false);
@@ -125,21 +121,15 @@ export function ObligationInviteFlow({ token }: Props) {
   }
 
   async function handleDecline() {
-    if (!supabase) return;
     if (!session) {
       await setPendingObligationInviteToken(token);
       router.replace("/(auth)/login");
       return;
     }
+    setActionError(null);
     setIsDeclining(true);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke<{
-        ok: boolean;
-        error?: string;
-        alreadyAccepted?: boolean;
-        alreadyDeclined?: boolean;
-      }>("decline-obligation-share", { body: { token } });
-      if (fnError) throw fnError;
+      const data = await respondToObligationInvite(token, "decline");
       if (data?.alreadyAccepted) {
         showToast("Esta solicitud ya estaba aceptada", "info");
         setAlreadyAccepted(true);
@@ -154,7 +144,7 @@ export function ObligationInviteFlow({ token }: Props) {
       showToast(data?.alreadyDeclined ? "Esta solicitud ya estaba rechazada" : "Solicitud rechazada", "success");
       setDeclined(true);
     } catch (err: unknown) {
-      setError(humanizeError(err));
+      setActionError(humanizeError(err));
       showErrorToast("No se pudo rechazar la solicitud", err);
     } finally {
       setIsDeclining(false);
@@ -163,20 +153,21 @@ export function ObligationInviteFlow({ token }: Props) {
 
   async function handleDefer() {
     await scheduleObligationInviteDeferredReminder(token, 3600);
-    router.replace("/(app)/dashboard");
+    handleBack();
   }
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <ScreenHeader title="Obligación compartida" />
+      <ScreenHeader title="Obligación compartida" onBack={handleBack} />
 
       <View style={styles.content}>
         {isLoading ? (
           <ActivityIndicator color={COLORS.primary} size="large" />
-        ) : error ? (
+        ) : loadError ? (
           <Card>
-            <Text style={styles.errorText}>{error}</Text>
-            <Button label="Volver" variant="secondary" onPress={() => router.back()} style={styles.mt} />
+            <Text style={styles.errorText} accessibilityRole="alert">{loadError.message}</Text>
+            {loadError.retryable ? <Button label="Reintentar" onPress={retryLoad} style={styles.mt} /> : null}
+            <Button label="Volver" variant="secondary" onPress={handleBack} style={styles.mt} />
           </Card>
         ) : alreadyAccepted ? (
           <View style={styles.centered}>
@@ -231,7 +222,7 @@ export function ObligationInviteFlow({ token }: Props) {
             {invite.message ? (
               <Text style={styles.inviteMessage}>{invite.message}</Text>
             ) : null}
-            {!session ? (
+            {!session && !isAuthLoading ? (
               <Text style={styles.loginHint}>Inicia sesión para aceptar la invitación.</Text>
             ) : null}
             <View style={styles.actionGroup}>
@@ -240,11 +231,12 @@ export function ObligationInviteFlow({ token }: Props) {
                 Si aceptas, aparecerá en Créditos y deudas en modo compartido. Si no reconoces la solicitud,
                 puedes rechazarla.
               </Text>
+              {actionError ? <Text style={styles.errorText} accessibilityRole="alert">{actionError}</Text> : null}
               <Button
                 label={session ? "Aceptar y ver créditos/deudas" : "Iniciar sesión y aceptar"}
                 onPress={() => void handleAccept()}
                 loading={isAccepting}
-                disabled={isDeclining}
+                disabled={isAuthLoading || isDeclining}
                 style={styles.actionBtn}
               />
               <Button
@@ -252,7 +244,7 @@ export function ObligationInviteFlow({ token }: Props) {
                 variant="secondary"
                 onPress={() => void handleDecline()}
                 loading={isDeclining}
-                disabled={isAccepting}
+                disabled={isAuthLoading || isAccepting}
                 style={styles.actionBtn}
               />
               <Button

@@ -8,5 +8,5 @@ export default function ShareObligationInviteScreen() {
   if (!raw || typeof raw !== "string") {
     return null;
   }
-  return <ObligationInviteFlow token={decodeURIComponent(raw)} />;
+  return <ObligationInviteFlow key={raw} token={decodeURIComponent(raw)} />;
 }
