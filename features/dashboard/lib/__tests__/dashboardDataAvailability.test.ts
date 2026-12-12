@@ -1,4 +1,4 @@
-import { isDashboardDataUnavailable } from "../dashboardDataAvailability";
+import { isDashboardDataUnavailable, retryDashboardData } from "../dashboardDataAvailability";
 
 const WS = [{ id: 1 }];
 
@@ -50,5 +50,38 @@ describe("isDashboardDataUnavailable", () => {
       activeWorkspaceId: null,
       hasSnapshot: false,
     })).toBe(false);
+  });
+});
+
+describe("retryDashboardData", () => {
+  function recovery(knownWorkspaces: typeof WS | undefined, activeWorkspaceId: number | null, hasSnapshot = false) {
+    return {
+      knownWorkspaces,
+      activeWorkspaceId,
+      hasSnapshot,
+      refetchWorkspaces: jest.fn().mockResolvedValue(undefined),
+      refetchSnapshot: jest.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  it("vuelve a cargar los espacios antes de poder consultar el resumen", async () => {
+    const input = recovery(undefined, null);
+    await retryDashboardData(input);
+    expect(input.refetchWorkspaces).toHaveBeenCalledTimes(1);
+    expect(input.refetchSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("reintenta solo el resumen cuando el espacio activo ya se conoce", async () => {
+    const input = recovery(WS, 1);
+    await retryDashboardData(input);
+    expect(input.refetchSnapshot).toHaveBeenCalledTimes(1);
+    expect(input.refetchWorkspaces).not.toHaveBeenCalled();
+  });
+
+  it("recupera ambas consultas cuando se conserva el espacio activo pero faltan datos", async () => {
+    const input = recovery(undefined, 1);
+    await retryDashboardData(input);
+    expect(input.refetchWorkspaces).toHaveBeenCalledTimes(1);
+    expect(input.refetchSnapshot).toHaveBeenCalledTimes(1);
   });
 });

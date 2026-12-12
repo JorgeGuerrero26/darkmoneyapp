@@ -77,7 +77,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { useAfterFirstPaint } from "../../hooks/useAfterFirstPaint";
 import { useGestureRefresh } from "../../hooks/useGestureRefresh";
 import { DetectedMovementInbox } from "../../features/detected-movements/components/DetectedMovementInbox";
-import { isDashboardDataUnavailable } from "../../features/dashboard/lib/dashboardDataAvailability";
+import { isDashboardDataUnavailable, retryDashboardData } from "../../features/dashboard/lib/dashboardDataAvailability";
 import { ScreenHeader } from "../../components/layout/ScreenHeader";
 import { formatCurrency } from "../../components/ui/AmountDisplay";
 import { MovementForm } from "../../components/forms/MovementForm";
@@ -303,7 +303,11 @@ function DashboardScreen() {
   // `undefined` mientras no resuelve vs `[]` cuando de verdad no hay ninguno. El store de
   // workspaces no distingue esos dos casos (arranca en []), y de esa confusión salía el falso
   // "tablero limpio". React Query comparte la caché, así que esto no añade una petición.
-  const { data: knownWorkspaces } = useUserWorkspacesQuery(profile?.id ?? null);
+  const {
+    data: knownWorkspaces,
+    isFetching: workspacesFetching,
+    refetch: refetchWorkspaces,
+  } = useUserWorkspacesQuery(profile?.id ?? null);
   const afterFirstPaint = useAfterFirstPaint();
   const { showRichToast, showErrorToast } = useToast();
 
@@ -397,6 +401,7 @@ function DashboardScreen() {
     data: snapshot,
     isLoading: snapLoading,
     dataUpdatedAt,
+    refetchCore: refetchSnapshot,
   } = useWorkspaceSnapshotQuery(profile, activeWorkspaceId);
   const { data: movements = [] } = useDashboardMovementsQuery(activeWorkspaceId, profile?.id);
   const { data: dashboardAnalytics } = useDashboardAnalyticsQuery(activeWorkspaceId, profile?.id);
@@ -775,10 +780,7 @@ function DashboardScreen() {
   const isCheckingAdvancedAccess = isAdvanced && !hasAdvancedDashboardGift && dashboardEntitlement.isLoading;
   const shouldShowAdvancedProGate = isAdvanced && !isCheckingAdvancedAccess && !hasAdvancedDashboardAccess;
 
-  // snapLoading (isPending && isFetching) es false cuando la query quedó pausada
-  // (NetInfo reportó offline) o en error, aunque data siga undefined: sin el guard
-  // extra se renderizaba el estado "tablero limpio" falso (incidente 2026-07-13).
-  if (snapLoading || (Boolean(activeWorkspaceId) && !snapshot)) {
+  if (snapLoading) {
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <ScreenHeader
@@ -803,13 +805,14 @@ function DashboardScreen() {
   // Ver isDashboardDataUnavailable: distingue "no sé" de "sé que no hay". Un esqueleto infinito
   // no sirve —la válvula de arranque existe justo para no congelar la app—, así que cuando los
   // datos no llegaron se dice la verdad y se ofrece reintentar.
-  const dataUnavailable = isDashboardDataUnavailable({
+  const dashboardData = {
     knownWorkspaces,
     activeWorkspaceId,
     hasSnapshot: Boolean(snapshot),
-  });
+  };
 
-  if (dataUnavailable) {
+  if (isDashboardDataUnavailable(dashboardData)) {
+    const loadingWorkspaces = workspacesFetching && (knownWorkspaces === undefined || activeWorkspaceId === null);
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <ScreenHeader
@@ -822,9 +825,14 @@ function DashboardScreen() {
         />
         <ScrollView contentContainerStyle={styles.content}>
           <EmptyState
-            title="No pudimos cargar tus datos"
-            description="Tu información está a salvo, solo no llegó a este teléfono. Revisa tu conexión y vuelve a intentar."
-            action={{ label: "Reintentar", onPress: onRefresh }}
+            title={loadingWorkspaces ? "Cargando tus datos" : "No pudimos cargar tus datos"}
+            description={loadingWorkspaces
+              ? "Estamos cargando el espacio de trabajo de Inicio."
+              : "La consulta de Inicio falló. Puedes volver a intentarlo."}
+            action={!loadingWorkspaces && profile?.id ? {
+              label: "Reintentar",
+              onPress: () => void retryDashboardData({ ...dashboardData, refetchWorkspaces, refetchSnapshot }),
+            } : undefined}
           />
         </ScrollView>
       </View>

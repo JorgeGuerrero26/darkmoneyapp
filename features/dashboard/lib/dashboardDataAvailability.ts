@@ -12,15 +12,28 @@
  *
  * La distinción que importa: `undefined` es "no sé", `[]` es "sé que no hay".
  */
-export function isDashboardDataUnavailable(input: {
+type DashboardDataAvailability = {
   /** `undefined` mientras la query no resuelve; `[]` cuando de verdad no hay ninguno. */
   knownWorkspaces: { id: number }[] | undefined;
   activeWorkspaceId: number | null;
   hasSnapshot: boolean;
-}): boolean {
+};
+
+export function isDashboardDataUnavailable(input: DashboardDataAvailability): boolean {
   // Confirmado sin workspaces: el estado vacío SÍ es cierto y el dashboard debe mostrarlo.
   if (input.knownWorkspaces?.length === 0) return false;
   return (
     input.knownWorkspaces === undefined || !input.activeWorkspaceId || !input.hasSnapshot
   );
+}
+
+export async function retryDashboardData(input: DashboardDataAvailability & {
+  refetchWorkspaces: () => Promise<unknown>;
+  refetchSnapshot: () => Promise<unknown>;
+}): Promise<void> {
+  const { knownWorkspaces, activeWorkspaceId, hasSnapshot } = input;
+  await Promise.all([
+    (knownWorkspaces === undefined || activeWorkspaceId === null) && input.refetchWorkspaces(),
+    activeWorkspaceId !== null && !hasSnapshot && input.refetchSnapshot(),
+  ]);
 }

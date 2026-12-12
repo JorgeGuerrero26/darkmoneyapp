@@ -1526,6 +1526,7 @@ export function useWorkspaceSnapshotQuery(
     isError: core.isError,
     error: core.error,
     dataUpdatedAt: core.dataUpdatedAt,
+    refetchCore: core.refetch,
     refetch,
   };
 }
