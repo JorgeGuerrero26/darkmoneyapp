@@ -59,8 +59,8 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 - [x] Implementar `push_batch` para altas, cambios, anulaciones y bajas. Mantener `op_id`, versión base y resultados `applied`, `merged`, `review`, `noop` y `rejected`.
 - [x] Reproducir el reintento tras perder la respuesta de una escritura confirmada. La deduplicación y el cambio financiero deben quedar guardados juntos. Repetir desde dos dispositivos.
 - [x] Hacer atómicos los grupos de operaciones. Simular fallos en la primera, intermedia y última escritura, grupo incompleto y reenvío. Verificar que un grupo fallido deje intactos saldo, eventos y registro de deduplicación, y que los grupos independientes mantengan su resultado. Evaluar los [lotes transaccionales de D1](https://developers.cloudflare.com/d1/worker-api/d1-database/) y probar también rechazos de negocio que no lanzan error SQL.
-- [ ] Comparar cuentas, ingresos, gastos, transferencias entre monedas, ajustes, reembolsos, divisiones, tarjetas, créditos, deudas, abonos parciales, sobrepagos, presupuestos, suscripciones e ingresos recurrentes.
-- [ ] Contrastar con PostgreSQL y los cálculos de DarkMoneyShared por cuenta, moneda, periodo y espacio. Verificar historial, saldo inicial y final, neto, cuotas, importes pendientes, alertas y reportes. Toda diferencia debe tener explicación y prueba.
+- [x] Comparar cuentas, ingresos, gastos, transferencias entre monedas, ajustes, reembolsos, divisiones, tarjetas, créditos, deudas, abonos parciales, sobrepagos, presupuestos, suscripciones e ingresos recurrentes.
+- [x] Contrastar con PostgreSQL y los cálculos de DarkMoneyShared por cuenta, moneda, periodo y espacio. Verificar historial, saldo inicial y final, neto, cuotas, importes pendientes, alertas y reportes. Toda diferencia debe tener explicación y prueba. [Conciliación SQL, móvil y Shared](../experiments/cloudflare/finance.test.mjs).
 - [x] Simular reinicios, dos ediciones simultáneas, borrado frente a edición, pérdida de red, sesión expirada y revocación mientras quedan escrituras en cola. Proteger la información del usuario anterior al cambiar de cuenta.
 
 ### A5. Cierre del primer objetivo
