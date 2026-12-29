@@ -1,0 +1,35 @@
+import { local } from "./local.mjs";
+import { migrate } from "./schema.mjs";
+
+export async function server({ legacyFixture = false } = {}) {
+  const env = await local(["access", "columns", "values", "read"], `
+    import { api } from "./access.mjs";
+    import { read } from "./read.mjs";
+    export default api(read);
+  `);
+  try { await migrate(env.db, legacyFixture); }
+  catch (error) { await env.close(); throw error; }
+  const metrics = [];
+  const transportFor = (uid, hooks = {}) => {
+    const { send, expire } = env.login(uid);
+    async function call(path, args) {
+      const start = performance.now();
+      if (hooks.failAll?.() || (path === "push_batch" && hooks.failPush?.())) throw Error("Network request failed");
+      const r = await send(path, args);
+      const text = await r.text();
+      metrics.push({ path, status: r.status, ms: performance.now() - start,
+        sent: Buffer.byteLength(JSON.stringify(args)), received: Buffer.byteLength(text) });
+      if (!r.ok) throw Error("local " + r.status);
+      return JSON.parse(text);
+    }
+    return {
+      expire,
+      pullChanges: (ws, cursors, tables, limit) => call("pull_changes", { ws, cursors, tables, limit }),
+      pullSubscriptionOccurrences: (ws, cursor, limit) => call("pull_subscription_occurrences", { ws, cursor, limit }),
+      liveIds: (ws, tables) => call("sync_live_ids", { ws, tables }),
+      reserveIds: (ws, table, count) => call("reserve_ids", { ws, table, count }),
+      pushBatch: ops => call("push_batch", { ws: ops[0]?.workspace_id, ops }),
+    };
+  };
+  return { ...env, metrics, transportFor };
+}

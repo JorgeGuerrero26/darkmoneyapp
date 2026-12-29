@@ -42,12 +42,14 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ### A3. Datos y descargas completas
 
-- [ ] Modelar claves, relaciones, restricciones, valores predeterminados, índices y borrados. Mantener las migraciones de D1 separadas de las de Supabase. Documentar el esquema y la correspondencia de campos.
-- [ ] Conservar la precisión de importes, tipos de cambio y campos de cuatro decimales. Verificar negativos, nulos, redondeo, límites de identificadores, UTC, microsegundos, zonas horarias y cierres de mes.
-- [ ] Implementar un adaptador de pruebas del [contrato de sincronización](../lib/offline/sync-types.ts). Mantener el piloto desconectado del entorno real y reutilizar el motor existente.
-- [ ] Completar `pull_changes` para todas las tablas de [la copia local](../lib/offline/schema.ts), incluidos cambios simultáneos, cursores por tabla, empates de fecha, solape, páginas vacías y reanudación tras un corte.
-- [ ] Implementar `pull_subscription_occurrences` con autorización por suscripción y `sync_live_ids` para reconciliar eliminaciones. Evitar borrar o sobrescribir cambios locales pendientes.
-- [ ] Probar descargas iniciales, incrementales y sin novedades. Verificar que una página fallida no avance el cursor ni produzca un total parcial presentado como definitivo.
+29-12-2026 · [Campos, restricciones, cursores y resultados contra PostgreSQL](cloudflare/datos.md).
+
+- [x] Modelar claves, relaciones, restricciones, valores predeterminados, índices y borrados. Mantener las migraciones de D1 separadas de las de Supabase. Documentar el esquema y la correspondencia de campos.
+- [x] Conservar la precisión de importes, tipos de cambio y campos de cuatro decimales. Verificar negativos, nulos, redondeo, límites de identificadores, UTC, microsegundos, zonas horarias y cierres de mes.
+- [x] Implementar un adaptador de pruebas del [contrato de sincronización](../lib/offline/sync-types.ts). Mantener el piloto desconectado del entorno real y reutilizar el motor existente.
+- [x] Completar `pull_changes` para todas las tablas de [la copia local](../lib/offline/schema.ts), incluidos cambios simultáneos, cursores por tabla, empates de fecha, solape, páginas vacías y reanudación tras un corte.
+- [x] Implementar `pull_subscription_occurrences` con autorización por suscripción y `sync_live_ids` para reconciliar eliminaciones. Evitar borrar o sobrescribir cambios locales pendientes.
+- [x] Probar descargas iniciales, incrementales y sin novedades. Verificar que una página fallida no avance el cursor ni produzca un total parcial presentado como definitivo.
 
 ### A4. Escrituras y pruebas financieras
 
