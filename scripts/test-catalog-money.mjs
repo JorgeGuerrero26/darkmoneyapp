@@ -3,10 +3,13 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { createClient } from "@supabase/supabase-js";
 import ts from "typescript";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cache = new Map();
+// Este smoke test usa la ruta remota simulada, sin importar los módulos nativos de Expo en Node.
+cache.set(resolve(root, "lib/offline/instance.ts"), { offlineRuntime: { listRows: async () => null } });
 function load(path) {
   if (cache.has(path)) return cache.get(path);
   const module = { exports: {} }; cache.set(path, module.exports);
@@ -15,6 +18,7 @@ function load(path) {
   } }).outputText;
   const require = createRequire(path);
   new Function("require", "module", "exports", source)((specifier) => {
+    if (specifier === "@jorgeguerrero26/darkcompany-core") return load(require.resolve(specifier));
     if (!specifier.startsWith(".")) return require(specifier);
     const target = resolve(dirname(path), specifier);
     return load([target, `${target}.ts`].find(existsSync));
@@ -25,7 +29,7 @@ const history = load(resolve(root, "services/queries/catalog-history.ts"));
 const money = load(resolve(root, "lib/catalog-money.ts"));
 const categories = load(resolve(root, "features/categories/lib/category-analytics.ts"));
 const currency = load(resolve(root, "lib/analytics-currency.ts"));
-const allRows = Array.from({ length: 1501 }, (_, id) => ({ id, occurred_at: "2020-01-01", category_id: 7 }));
+const allRows = Array.from({ length: 1501 }, (_, id) => ({ id, workspace_id: 42, status: "posted", occurred_at: "2020-01-01", category_id: 7 }));
 let pages = 0;
 assert.deepEqual(await history.fetchAllPages(async (from, to) => {
   pages++; return { data: allRows.slice(from, to + 1), error: null };
@@ -44,6 +48,31 @@ assert.equal((await history.fetchCatalogMovementRows(client, 42, "category_id"))
 assert.ok(calls.some((call) => JSON.stringify(call) === JSON.stringify(["eq", "workspace_id", 42])));
 assert.ok(calls.some((call) => JSON.stringify(call) === JSON.stringify(["eq", "status", "posted"])));
 assert.ok(calls.some((call) => JSON.stringify(call) === JSON.stringify(["order", "id", { ascending: false }])));
+
+// Usar el constructor real de PostgREST y sustituir solo la red.
+const requests = [];
+const remote = createClient("https://example.test", "test", {
+  auth: { persistSession: false, autoRefreshToken: false },
+  global: { fetch: async (input) => {
+    const params = new URL(input).searchParams;
+    requests.push(params);
+    const offset = Number(params.get("offset"));
+    return Response.json(allRows.slice(offset, offset + Number(params.get("limit"))));
+  } },
+});
+const readHistory = history.createCatalogHistoryReader(remote, 42);
+const [byCategory, bySubscription, byContact] = await Promise.all([
+  readHistory("category_id"), readHistory("subscription_id"), readHistory("counterparty_id"),
+]);
+assert.equal(byCategory.data.length, 1501);
+assert.deepEqual(bySubscription.data, []);
+assert.deepEqual(byContact.data, []);
+assert.deepEqual(requests.map((params) => Number(params.get("offset"))), [0, 500, 1000, 1500]);
+for (const params of requests) {
+  assert.equal(params.get("workspace_id"), "eq.42");
+  assert.equal(params.get("status"), "eq.posted");
+  assert.equal(params.get("or"), "(category_id.not.is.null,subscription_id.not.is.null,counterparty_id.not.is.null)");
+}
 assert.equal(money.catalogMovementAmount({ movementType: "obligation_payment", sourceAmount: 0, destinationAmount: 50 }), 50);
 assert.equal(money.catalogMovementAmount({ movementType: "expense", sourceAmount: 20, destinationAmount: null }), 20);
 assert.deepEqual(money.currencyTotals([{ amount: 10, currencyCode: "USD", amountInBaseCurrency: null }, { amount: 20, currencyCode: "PEN" }], "PEN"), [{ currencyCode: "USD", amount: 10 }, { currencyCode: "PEN", amount: 20 }]);

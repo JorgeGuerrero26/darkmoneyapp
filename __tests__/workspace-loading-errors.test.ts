@@ -67,7 +67,7 @@ function arrangeWorkspaceQueries(memberships: QueryResult, workspaces: QueryResu
 
 function createQueryChain(result: QueryResult) {
   const query: Record<string, unknown> = {};
-  for (const method of ["select", "eq", "order", "not", "gte", "limit", "in", "range"]) {
+  for (const method of ["select", "eq", "order", "not", "or", "gte", "limit", "in", "range"]) {
     query[method] = jest.fn(() => query);
   }
   query.then = (
@@ -167,12 +167,51 @@ describe("fetchWorkspaceSnapshot", () => {
     );
   });
 
+  const head = {
+    id: 10, workspace_id: 7, created_by_user_id: "user-1", status: "posted",
+    movement_type: "expense", occurred_at: "2026-12-01T12:00:00Z",
+    source_account_id: 3, source_amount: 20, destination_account_id: null, destination_amount: null,
+    category_id: 2, subscription_id: 5, counterparty_id: null,
+    metadata: { split_group: "g", split_index: 1, split_total: 2 },
+  };
+  const part = {
+    ...head, id: 11, source_amount: 15, subscription_id: null, category_id: null,
+    counterparty_id: 9, metadata: { ...head.metadata, split_index: 2 },
+  };
+
+  it("comparte las filas y reúne los pagos divididos solo para suscripciones", async () => {
+    arrangeSnapshotQueries({ movements: { data: [head, part], error: null } });
+    const snapshot = await fetchWorkspaceSnapshot("user-1", 7);
+    expect(snapshot.categoryPostedMovements).toMatchObject([{ id: 10, amount: 20, categoryId: 2 }]);
+    expect(snapshot.counterpartyPostedMovements).toMatchObject([{ id: 11, amount: 15, counterpartyId: 9 }]);
+    expect(snapshot.subscriptionPostedMovements).toMatchObject([
+      { id: 10, amount: 35, subscriptionId: 5, receiptPartIds: [10, 11] },
+    ]);
+    expect(mockFrom.mock.calls.filter(([table]) => table === "movements")).toHaveLength(2);
+  });
+
+  it("una división incompleta solo afecta al historial de suscripciones", async () => {
+    arrangeSnapshotQueries({ movements: { data: [head], error: null } });
+    const snapshot = await fetchWorkspaceSnapshot("user-1", 7);
+    expect(snapshot.catalogHistoryErrors).toEqual({ subscriptions: expect.any(String) });
+    expect(snapshot.categoryPostedMovements).toMatchObject([{ id: 10, amount: 20 }]);
+    expect(snapshot.subscriptionPostedMovements).toEqual([]);
+  });
+
+  it("descarta una página que contiene movimientos de otro espacio", async () => {
+    arrangeSnapshotQueries({ movements: { data: [{ ...part, workspace_id: 8 }], error: null } });
+    const snapshot = await fetchWorkspaceSnapshot("user-1", 7);
+    expect(snapshot.counterpartyPostedMovements).toBeUndefined();
+    expect(snapshot.catalogHistoryErrors?.contacts).toEqual(expect.any(String));
+  });
+
   it("ya no pide obligaciones ni presupuestos: eso vive en la query diferida", async () => {
     arrangeSnapshotQueries();
 
     await fetchWorkspaceSnapshot("user-1", 7);
 
     const consultadas = mockFrom.mock.calls.map(([table]) => table);
+    expect(consultadas.filter((table) => table === "movements")).toHaveLength(1);
     expect(consultadas).not.toContain("v_budget_progress");
     expect(consultadas).not.toContain("v_obligation_summary");
     expect(consultadas).not.toContain("obligation_events");
@@ -367,7 +406,7 @@ describe("refreshSnapshotDomains", () => {
       ["categoryMovements", "subscriptionMovements", "counterpartyMovements"],
     );
 
-    expect(mockFrom.mock.calls.filter(([table]) => table === "movements")).toHaveLength(3);
+    expect(mockFrom.mock.calls.filter(([table]) => table === "movements")).toHaveLength(1);
     expect(setQueriesData).toHaveBeenCalledTimes(1);
     const updater = setQueriesData.mock.calls[0][1] as (value: typeof current) => Record<string, unknown>;
     const updated = updater(current);

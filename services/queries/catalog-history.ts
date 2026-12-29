@@ -26,39 +26,53 @@ export async function fetchAllPages<T>(
   }
 }
 
-export async function fetchCatalogMovementRows(
+export type CatalogColumn = "category_id" | "subscription_id" | "counterparty_id";
+const fields = "id, workspace_id, created_by_user_id, metadata, category_id, subscription_id, counterparty_id, movement_type, status, occurred_at, source_amount, destination_amount, source_account_id, destination_account_id";
+
+async function loadCatalogRows(
   client: SupabaseClient,
   workspaceId: number,
-  column: "category_id" | "subscription_id" | "counterparty_id",
-  postedOnly = true,
+  columns: readonly CatalogColumn[],
+  postedOnly: boolean,
 ) {
-  // Modo sin conexión (beta): con la copia local lista, el historial sale de ella, así que incluye lo
-  // que todavía no se envió. Mismo filtro y mismo orden que la consulta de abajo.
+  // Conservar todas las partes locales, incluso anuladas, para validar los pagos divididos.
   const local = await offlineRuntime.listRows(workspaceId, "movements").catch(() => null);
-  if (local) {
-    if (column === "subscription_id" && postedOnly) {
-      return { data: collapseSubscriptionPaymentRows(local, workspaceId) as unknown as CatalogMovementRow[], error: null };
-    }
-    const rows = local
-      .filter((row) => row[column] != null && (!postedOnly || row.status === "posted"))
-      .sort(
-        (a, b) =>
-          String(b.occurred_at ?? "").localeCompare(String(a.occurred_at ?? "")) || Number(b.id) - Number(a.id),
-      );
-    return { data: rows as unknown as CatalogMovementRow[], error: null };
-  }
-  const fields = "id, workspace_id, created_by_user_id, metadata, category_id, subscription_id, counterparty_id, movement_type, status, occurred_at, source_amount, destination_amount, source_account_id, destination_account_id";
-  const data = await fetchAllPages<CatalogMovementRow>((from, to) => {
-    let query = client.from("movements")
-      .select(fields)
-      .eq("workspace_id", workspaceId).not(column, "is", null);
+  const rows = local ?? await fetchAllPages<CatalogMovementRow>((from, to) => {
+    let query = client.from("movements").select(fields).eq("workspace_id", workspaceId);
+    query = columns.length === 1
+      ? query.not(columns[0], "is", null)
+      : query.or(columns.map((column) => `${column}.not.is.null`).join(","));
     if (postedOnly) query = query.eq("status", "posted");
     return query.order("occurred_at", { ascending: false })
       .order("id", { ascending: false }).range(from, to);
   });
-  if (column === "subscription_id" && postedOnly) {
-    if (data.some(row=>row.workspace_id!==workspaceId)) throw new Error("El historial no pertenece al espacio consultado.");
-    if (new Set(data.map(row=>row.id)).size !== data.length) throw new Error("El historial contiene filas repetidas. Actualiza antes de usar sus totales.");
+  if (rows.some((row) => row.workspace_id !== workspaceId)) throw new Error("El historial no pertenece al espacio consultado.");
+  if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error("El historial contiene filas repetidas. Actualiza antes de usar sus totales.");
+  return { rows: rows as CatalogMovementRow[], local: local != null };
+}
+
+/** Una lectura paginada por actualización. La promesa se comparte solo dentro de ese espacio y esa carga. */
+export function createCatalogHistoryReader(
+  client: SupabaseClient,
+  workspaceId: number,
+  columns: readonly CatalogColumn[] = ["category_id", "subscription_id", "counterparty_id"],
+  postedOnly = true,
+) {
+  let pending: ReturnType<typeof loadCatalogRows> | undefined;
+  return async (column: CatalogColumn) => {
+    if (!columns.includes(column)) throw new Error("El historial solicitado no forma parte de esta carga.");
+    pending ??= loadCatalogRows(client, workspaceId, columns, postedOnly);
+    const { rows, local } = await pending;
+    if (local && column === "subscription_id" && postedOnly) {
+      return { data: collapseSubscriptionPaymentRows(rows, workspaceId), error: null };
+    }
+    const data = rows.filter((row) => row[column] != null && (!postedOnly || row.status === "posted"));
+    if (local) {
+      data.sort((a, b) => String(b.occurred_at ?? "").localeCompare(String(a.occurred_at ?? "")) || b.id - a.id);
+    }
+    if (column !== "subscription_id" || !postedOnly) return { data, error: null };
+
+    // Completar los grupos del servidor aunque alguna parte no tenga suscripción o esté anulada.
     const groups = [...new Set(data.map(row => {
       const meta = row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
         ? row.metadata as Record<string, unknown> : {};
@@ -84,7 +98,15 @@ export async function fetchCatalogMovementRows(
         complete.set(row.id,row);
       }
     }
-    return { data: collapseSubscriptionPaymentRows([...complete.values()], workspaceId) as unknown as CatalogMovementRow[], error: null };
-  }
-  return { data, error: null };
+    return { data: collapseSubscriptionPaymentRows([...complete.values()], workspaceId), error: null };
+  };
+}
+
+export function fetchCatalogMovementRows(
+  client: SupabaseClient,
+  workspaceId: number,
+  column: CatalogColumn,
+  postedOnly = true,
+) {
+  return createCatalogHistoryReader(client, workspaceId, [column], postedOnly)(column);
 }

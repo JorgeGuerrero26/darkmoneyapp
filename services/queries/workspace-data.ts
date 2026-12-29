@@ -10,7 +10,7 @@ import { SAVE_CEILING_MS } from "../../lib/fetch-timeout-budget";
 import { withTimeout } from "../../lib/promise-utils";
 import { STALE, queryClient, recoverSession } from "../../lib/query-client";
 import { dropMovementFromPages } from "./drop-movement-from-pages";
-import { fetchCatalogMovementRows } from "./catalog-history";
+import { createCatalogHistoryReader, fetchCatalogMovementRows, type CatalogColumn } from "./catalog-history";
 import { catalogMovementAmount } from "../../lib/catalog-money";
 import { movementActsAsIncome } from "../../lib/movement-amounts";
 import { isCoreSnapshot, patchSnapshotWithCreatedMovement } from "./snapshot-cache";
@@ -921,7 +921,7 @@ export async function fetchWorkspaceSnapshot(
 ): Promise<WorkspaceSnapshot> {
   if (!supabase) throw new Error("Supabase no está configurado.");
 
-  // Parallel fetch of all workspace data
+  const readHistory = createCatalogHistoryReader(supabase, activeWorkspaceId);
   const [
     membershipsResult,
     workspacesResult,
@@ -978,9 +978,9 @@ export async function fetchWorkspaceSnapshot(
       .select("id, workspace_id, name, payer_party_id, account_id, category_id, currency_code, amount, gross_amount, deductions, scheduled_changes, frequency, interval_count, day_of_month, day_of_week, start_date, next_expected_date, end_date, status, remind_days_before, description, notes, is_pinned")
       .eq("workspace_id", activeWorkspaceId)
       .order("next_expected_date", { ascending: true }),
-    fetchCatalogMovementRows(supabase, activeWorkspaceId, "subscription_id").catch((error: unknown) => ({ data: [], error })),
-    fetchCatalogMovementRows(supabase, activeWorkspaceId, "category_id").catch((error: unknown) => ({ data: [], error })),
-    fetchCatalogMovementRows(supabase, activeWorkspaceId, "counterparty_id").catch((error: unknown) => ({ data: [], error })),
+    readHistory("subscription_id").catch((error: unknown) => ({ data: [], error })),
+    readHistory("category_id").catch((error: unknown) => ({ data: [], error })),
+    readHistory("counterparty_id").catch((error: unknown) => ({ data: [], error })),
     supabase
       .from("v_latest_exchange_rates")
       .select("from_currency_code, to_currency_code, rate, effective_at"),
@@ -1571,6 +1571,11 @@ export async function refreshSnapshotDomains(
     const wantsCatMovs = domains.includes("categoryMovements");
     const wantsSubMovs = domains.includes("subscriptionMovements");
     const wantsContactMovs = domains.includes("counterpartyMovements");
+    const historyColumns: CatalogColumn[] = [];
+    if (wantsCatMovs) historyColumns.push("category_id");
+    if (wantsSubMovs) historyColumns.push("subscription_id");
+    if (wantsContactMovs) historyColumns.push("counterparty_id");
+    const readHistory = createCatalogHistoryReader(supabase, workspaceId, historyColumns);
 
     const [accountsRes, balancesRes, budgetsRes, catMovsRes, subMovsRes, contactMovsRes] = await Promise.all([
       wantsAccounts
@@ -1593,15 +1598,9 @@ export async function refreshSnapshotDomains(
             .eq("workspace_id", workspaceId)
             .eq("is_active", true)
         : Promise.resolve(null),
-      wantsCatMovs
-        ? fetchCatalogMovementRows(supabase, workspaceId, "category_id")
-        : Promise.resolve(null),
-      wantsSubMovs
-        ? fetchCatalogMovementRows(supabase, workspaceId, "subscription_id")
-        : Promise.resolve(null),
-      wantsContactMovs
-        ? fetchCatalogMovementRows(supabase, workspaceId, "counterparty_id")
-        : Promise.resolve(null),
+      wantsCatMovs ? readHistory("category_id") : null,
+      wantsSubMovs ? readHistory("subscription_id") : null,
+      wantsContactMovs ? readHistory("counterparty_id") : null,
     ]);
 
     const patch: Partial<WorkspaceSnapshot> = {};
