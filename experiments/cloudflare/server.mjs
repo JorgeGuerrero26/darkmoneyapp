@@ -19,7 +19,7 @@ export async function server({ legacyFixture = false } = {}) {
       if (hooks.failAll?.() || (path === "push_batch" && hooks.failPush?.())) throw Error("Network request failed");
       const r = await send(path, args);
       const text = await r.text();
-      metrics.push({ path, status: r.status, ms: performance.now() - start,
+      metrics.push({ path, status: r.status, ms: performance.now() - start, ...JSON.parse(r.headers.get("x-local-counts") ?? "{}"),
         sent: Buffer.byteLength(JSON.stringify(args)), received: Buffer.byteLength(text) });
       if (!r.ok) throw Error("local " + r.status);
       return JSON.parse(text);

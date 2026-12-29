@@ -1,25 +1,22 @@
-# Piloto local de sincronización con D1
+# Laboratorio local de sincronización de DarkMoney
 
-Se prueba la descarga incremental de movimientos de un espacio. El Worker se ejecuta con Miniflare en la interfaz de red local. Tanto D1 como PostgreSQL (PGlite) usan datos ficticios y se descartan al terminar. La app sigue usando Supabase.
-
-## Ejecución
-
-Usar Node 24 o superior con las dependencias del proyecto móvil instaladas. Desde la raíz del repositorio, ejecutar
+Solo datos sintéticos. Node 26.12.1 y npm 11.20.0 en Windows, con dependencias del proyecto móvil instaladas. Desde DarkMoneyApp ejecutar
 
 ```sh
 npm ci --prefix experiments/cloudflare
-npm test --prefix experiments/cloudflare
+npm run verify --prefix experiments/cloudflare -- --web
 ```
 
-## Alcance
+La opción --web requiere el repositorio hermano DarkMoney con sus dependencias instaladas. Se puede omitir para ejecutar en un checkout de móvil aislado. En PowerShell usar npm.cmd si los scripts están bloqueados. El laboratorio contiene sus propias dependencias de desarrollo. NODE_PATH solo aporta fake-indexeddb al proceso de pruebas web. El script parte de la raíz para que PGlite encuentre las migraciones de Supabase.
 
-- Se compara la respuesta del Worker con la función `pull_changes` de las migraciones reales que carga el servidor local de pruebas del motor sin conexión.
-- Hay 2.001 movimientos del espacio autorizado con la misma fecha de actualización y otro en un segundo espacio. Se comparan `id`, `workspace_id`, `updated_at`, `source_amount`, el orden, la paginación y el desempate por ID.
-- Se comprueba el margen de dos minutos al finalizar la descarga, una actualización tardía, la ausencia de cambios y la revocación de acceso entre peticiones.
-- El piloto admite una tabla, importes positivos en centavos, fechas UTC en milisegundos y páginas de hasta 1.000 filas. El contrato completo incluye más campos, tablas y precisión temporal.
+El verificador ejecuta aislamiento de presupuesto, los 66 escenarios del motor con PostgreSQL, pruebas de catálogo y movimientos, 14 programas de cuentas, dashboard y paridad en resolución bundler, todas las pruebas de este laboratorio y, con --web, doce suites web. Para repetir solo el laboratorio usar `npm test --prefix experiments/cloudflare`. Para investigar un caso usar `node --test experiments/cloudflare/write.test.mjs` desde la raíz. La instalación limpia es necesaria una sola vez por cambio del lockfile.
 
-## Antes de conectar una app
+## Mapa
 
-La identidad de prueba vive exclusivamente en el simulador. Mantener este piloto fuera de producción. Una integración real necesita verificar la sesión, cubrir el resto del contrato y probar escrituras, conflictos, operaciones atómicas y recuperación. Las mediciones de tiempo del proceso local incluyen el arranque de los simuladores y carecen del recorrido de red de un teléfono.
+- pull.test.mjs y worker.mjs mantienen el primer piloto limitado como control. El Worker ampliado se compone en server.mjs con access, read y write. El simulador de local.mjs enlaza únicamente 127.0.0.1 y no configura persistencia ni un destino de despliegue.
+- schema.mjs y columns.mjs generan el esquema SQLite de pruebas. values.mjs conserva escala y microsegundos. read.test.mjs prueba descarga y reanudación. write.test.mjs cubre reenvío, carreras, restricciones y fallos transaccionales.
+- offline.test.mjs cambia la dependencia del servidor en el proceso de prueba, conserva los casos originales de SyncEngine y traduce solo las consultas administrativas de preparación y comprobación. Simula dos versiones antiguas. Sin servicio SQL accesible por el cliente.
+- access.test.mjs prueba permisos y sobres de claves. finance.test.mjs compara con PostgreSQL y Shared. workload.test.mjs mide el lector de catálogos. timing.test.mjs mide la cola y el reintento. measure.test.mjs recoge conteos de D1, tiempos y bytes JSON. cost.test.mjs documenta las hipótesis de facturación.
+- [Informe y límites](../../docs/cloudflare/informe.md), [matriz](../../docs/cloudflare/inventario.md), [privacidad](../../docs/cloudflare/privacidad.md), [esquema](../../docs/cloudflare/datos.md) y [plan](../../docs/PLAN-CLOUDFLARE.md).
 
-Para decidir sobre una migración, comparar el mismo conjunto sintético y las mismas operaciones en ambas plataformas desde el mismo dispositivo. Registrar mediana y percentil 95 de latencia, errores, filas leídas y escritas, transferencia y coste mensual proyectado. Verificar también los saldos por moneda y el aislamiento entre espacios antes de mover datos reales.
+Mantener fuera de producción. Las identidades son opacas y simuladas, las bases efímeras, las respuestas privadas y las métricas locales. La app y la web conservan su conexión actual. No hay configuración de Wrangler, claves de cuenta, migraciones remotas ni acceso a archivos de usuarios.

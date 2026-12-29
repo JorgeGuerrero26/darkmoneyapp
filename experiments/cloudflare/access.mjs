@@ -65,10 +65,24 @@ export function api(sync) {
       const body = await req.json().catch(() => null);
       check(object(body) && id(body.ws));
       const path = new URL(req.url).pathname.slice(1);
-      const sql = (query, ...args) => env.DB.prepare(query).bind(...args);
-      const ctx = { sql, db: env.DB, uid, ws: body.ws };
-      return reply(await (["summary", "shared", "get_file", "put_file"].includes(path)
-        ? resources(ctx, path, body) : sync(ctx, path, body)));
+      const totals = { queries: 0, read: 0, written: 0 };
+      const count = result => {
+        totals.queries++;
+        totals.read += result.meta.rows_read;
+        totals.written += result.meta.rows_written;
+        return result;
+      };
+      const sql = (query, ...args) => {
+        const raw = env.DB.prepare(query).bind(...args);
+        const all = async () => count(await raw.all());
+        return { raw, all, run: async () => count(await raw.run()), first: async () => (await all()).results[0] ?? null };
+      };
+      const db = { batch: async statements => (await env.DB.batch(statements.map(s => s.raw))).map(count) };
+      const ctx = { sql, db, uid, ws: body.ws };
+      const data = await (["summary", "shared", "get_file", "put_file"].includes(path)
+        ? resources(ctx, path, body) : sync(ctx, path, body));
+      headers["X-Local-Counts"] = JSON.stringify(totals);
+      return reply(data);
     } catch (error) {
       return reply({ error: "blocked" }, error instanceof Denied ? error.status : 503);
     }
