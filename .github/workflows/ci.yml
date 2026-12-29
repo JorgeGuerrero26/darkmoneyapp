@@ -39,6 +39,9 @@ jobs:
       - name: Motor offline de punta a punta
         run: npm run test:offline-e2e
 
+      - name: Privacidad de los presupuestos por espacio
+        run: node --test supabase/tests/budget-progress.test.mjs
+
   edge-functions:
     runs-on: ubuntu-latest
     steps:
