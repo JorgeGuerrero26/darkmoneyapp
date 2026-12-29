@@ -1,0 +1,124 @@
+# DarkMoney · Plan de evaluación y migración a Cloudflare
+
+**Objetivo.** Mejorar la velocidad y la privacidad de DarkMoney móvil y web con un presupuesto objetivo de US$5 mensuales de infraestructura. Conservar saldos, permisos, archivos, sesiones y cambios pendientes de sincronizar. Comparar con Supabase ya optimizado antes de decidir qué mover.
+
+## Primer objetivo para Codex
+
+```text
+/goal Completa los bloques A1 a A5 de docs/PLAN-CLOUDFLARE.md en DarkMoneyApp. Empieza por reproducir el piloto existente. Implementa y prueba localmente la sincronización de lectura y escritura con Workers y D1 frente a PostgreSQL, con datos ficticios, varios usuarios y dos dispositivos. Demuestra aislamiento, importes exactos, reintentos sin duplicados y pagos atómicos. Deja pruebas repetibles, resultados, riesgos pendientes y una recomendación sobre pasar al entorno de pruebas. Actualiza las casillas con evidencia, sigue AGENTS.md y conserva el trabajo previo. No contrates servicios, publiques actualizaciones, muevas datos reales ni cambies producción. Si una operación no se puede reproducir con garantías, documenta el caso mínimo que falla y sigue con el resto de las pruebas independientes.
+```
+
+El primer objetivo termina con una decisión técnica sobre el piloto. Los bloques B y C describen el trabajo posterior. Mantener separados los resultados locales, los de un entorno remoto de pruebas y los de producción. Una casilla se cierra con evidencia reproducible. Registrar fecha, versión, entorno, resultado y enlace al test o informe. Conservar los datos personales, credenciales y respaldos fuera de Git.
+
+## Punto de partida · 29 de diciembre de 2026
+
+- [x] Corregir `v_budget_progress` en producción. En `bcc07c9f` se restauró la seguridad por usuario y se retiró el acceso anónimo. El asesor de Supabase dejó de reportar la alerta crítica. [Prueba de aislamiento](../supabase/tests/budget-progress.test.mjs).
+- [x] Compartir una lectura paginada entre los historiales de categorías, suscripciones y contactos en `49842d84`. Se conservan consultas adicionales para completar pagos divididos. La optimización móvil sigue pendiente de publicación y medición.
+- [x] Ejecutar el [piloto local](../experiments/cloudflare/README.md) de `0fffd34e`. Coincidieron cuatro campos de 2.001 movimientos sintéticos en tres páginas. Se comprobaron también la página vacía, un cambio tardío y la retirada de acceso. La identidad es simulada.
+- [x] Registrar el diagnóstico inicial. En una ventana de 24 horas hubo 327 peticiones REST y 14 cancelaciones por tiempo de espera en PostgreSQL. La mediana del tiempo de servicio fue de 2,24 s y el percentil 95 de 17,08 s. Estos datos mezclan operaciones y excluyen parte del recorrido hasta el teléfono. Queda por comprobar la causa, incluida la posible presión de memoria.
+
+## A · Viabilidad local con datos ficticios
+
+### A1. Reproducir y definir qué se compara
+
+- [ ] Correr los comandos de referencia al final del documento. Registrar fallos previos, versión de Node, commit y configuración del simulador. Repetir el piloto desde una instalación limpia.
+- [ ] Inventariar dependencias de `DarkMoneyApp`, la web `../DarkMoney` y `../DarkMoneyShared`. Identificar consultas directas, funciones remotas, archivos, sesiones, tareas programadas y procesos que escriben con la app cerrada.
+- [ ] Preparar una matriz por recurso con operación, cliente, origen actual, permisos, regla de negocio, destino propuesto y prueba. Reconciliar el inventario observado de 50 tablas públicas, 9 vistas, 44 funciones SQL propias, 37 triggers, 135 políticas públicas, 46 Edge Functions, 5 tareas programadas y 2 depósitos de archivos. Clasificar cada pieza como conservar, adaptar, sustituir o retirar.
+- [ ] Reproducir la carga actual con datos generados de forma determinista. Incluir espacios personales y compartidos, usuarios sin acceso, historiales pequeños y grandes, cuentas en distintas monedas y datos incompletos válidos.
+- [ ] Instrumentar por separado la espera de sesión, cola local, solicitudes, consultas, reintentos y actualización de pantalla. Medir cuántas peticiones y bytes se ahorran con `49842d84`. Evitar guardar descripciones, importes personales, tokens o cuerpos de petición.
+
+### A2. Diseño y privacidad
+
+- [ ] Definir qué datos deben quedar en el dispositivo, cuáles se sincronizan y cuáles necesitan procesar el servidor, los proveedores de IA y los servicios de correo. Documentar exposición, retención y eliminación por flujo.
+- [ ] Comparar D1 compartida y partición por espacio. Estimar capacidad, concurrencia, incorporación y expulsión de miembros, acceso compartido y restauración. Identificar qué componentes conviene mantener en Supabase.
+- [ ] Diseñar la API del Worker con identidad verificada por el servidor. Usar una identidad simulada únicamente en pruebas. El cliente nunca decide por sí solo su usuario, rol o plan.
+- [ ] Traducir las reglas de acceso por operación. Cubrir dueño, administrador, miembro, lector, invitado limitado a una obligación, usuario externo y anónimo. Verificar tanto lectura como escritura, agregados, archivos y revocación.
+- [ ] Aplicar consultas parametrizadas, validación de entradas y límites de página y lote. Excluir respuestas privadas de la caché compartida. Asegurar que errores, métricas y trazas no expongan información financiera.
+- [ ] Definir el alcance del cifrado en el dispositivo y de extremo a extremo. D1 usa [claves gestionadas por Cloudflare](https://developers.cloudflare.com/d1/reference/data-security/). Si se requiere ocultar contenido al proveedor, probar cifrado en el cliente, recuperación, rotación, nuevo dispositivo y acceso compartido. Documentar efectos en búsquedas, alertas, informes e IA.
+
+### A3. Datos y descargas completas
+
+- [ ] Modelar claves, relaciones, restricciones, valores predeterminados, índices y borrados. Mantener las migraciones de D1 separadas de las de Supabase. Documentar el esquema y la correspondencia de campos.
+- [ ] Conservar la precisión de importes, tipos de cambio y campos de cuatro decimales. Verificar negativos, nulos, redondeo, límites de identificadores, UTC, microsegundos, zonas horarias y cierres de mes.
+- [ ] Implementar un adaptador de pruebas del [contrato de sincronización](../lib/offline/sync-types.ts). Mantener el piloto desconectado del entorno real y reutilizar el motor existente.
+- [ ] Completar `pull_changes` para todas las tablas de [la copia local](../lib/offline/schema.ts), incluidos cambios simultáneos, cursores por tabla, empates de fecha, solape, páginas vacías y reanudación tras un corte.
+- [ ] Implementar `pull_subscription_occurrences` con autorización por suscripción y `sync_live_ids` para reconciliar eliminaciones. Evitar borrar o sobrescribir cambios locales pendientes.
+- [ ] Probar descargas iniciales, incrementales y sin novedades. Verificar que una página fallida no avance el cursor ni produzca un total parcial presentado como definitivo.
+
+### A4. Escrituras y pruebas financieras
+
+- [ ] Implementar `reserve_ids` por tabla y comprobar concurrencia entre dispositivos, agotamiento de reservas, reinicio, IDs existentes y referencias entre filas creadas sin conexión.
+- [ ] Implementar `push_batch` para altas, cambios, anulaciones y bajas. Mantener `op_id`, versión base y resultados `applied`, `merged`, `review`, `noop` y `rejected`.
+- [ ] Reproducir el reintento tras perder la respuesta de una escritura confirmada. La deduplicación y el cambio financiero deben quedar guardados juntos. Repetir desde dos dispositivos.
+- [ ] Hacer atómicos los grupos de operaciones. Simular fallos en la primera, intermedia y última escritura, grupo incompleto y reenvío. Verificar que un grupo fallido deje intactos saldo, eventos y registro de deduplicación, y que los grupos independientes mantengan su resultado. Evaluar los [lotes transaccionales de D1](https://developers.cloudflare.com/d1/worker-api/d1-database/) y probar también rechazos de negocio que no lanzan error SQL.
+- [ ] Comparar cuentas, ingresos, gastos, transferencias entre monedas, ajustes, reembolsos, divisiones, tarjetas, créditos, deudas, abonos parciales, sobrepagos, presupuestos, suscripciones e ingresos recurrentes.
+- [ ] Contrastar con PostgreSQL y los cálculos de DarkMoneyShared por cuenta, moneda, periodo y espacio. Verificar historial, saldo inicial y final, neto, cuotas, importes pendientes, alertas y reportes. Toda diferencia debe tener explicación y prueba.
+- [ ] Simular reinicios, dos ediciones simultáneas, borrado frente a edición, pérdida de red, sesión expirada y revocación mientras quedan escrituras en cola. Proteger la información del usuario anterior al cambiar de cuenta.
+
+### A5. Cierre del primer objetivo
+
+- [ ] Ejecutar los escenarios aplicables de la suite offline con ambos adaptadores. Incluir las pruebas nuevas en un comando repetible. Registrar qué cubren las pruebas y las diferencias de contrato pendientes.
+- [ ] Medir lecturas y escrituras por operación, consultas simultáneas, volumen transferido y coste de sincronizar sin novedades. Identificar consultas que recorren todo el historial.
+- [ ] Estimar el coste mensual para uso actual, doble y diez veces mayor. Sumar [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [D1](https://developers.cloudflare.com/d1/platform/pricing/), archivos, operaciones, tareas, registros, respaldos y cualquier servicio que permanezca en Supabase. Separar correo, IA, pagos e impuestos. Tratar US$5 como objetivo y precio mínimo de Workers Paid, con posibles cargos por consumo.
+- [ ] Entregar una tabla con diferencias, pruebas, estimaciones, fallos reproducibles y decisión entre seguir con Supabase optimizado, probar una solución híbrida o ampliar el piloto de Cloudflare. Una comparación local por sí sola deja abierta la decisión de producción.
+
+## B · Integración y validación antes de migrar
+
+### B1. Identidad, clientes y servicios
+
+- [ ] Preparar un entorno de pruebas aislado con datos sintéticos, secretos independientes y métricas sin datos personales. Definir límites de consumo y alertas. Confirmar el coste antes de activar recursos de pago.
+- [ ] Evaluar mantener Supabase Auth inicialmente. Probar registro, correo y contraseña, Google, recuperación, renovación, expiración, cierre de sesión, revocación y eliminación de cuenta. Preservar IDs y planificar qué ocurre con las sesiones ya instaladas.
+- [ ] Integrar móvil y web mediante un selector de backend por entorno y espacio. Definir cómo convivirán versiones antiguas y nuevas. Mantener un único destino de escritura por espacio.
+- [ ] Migrar o conservar explícitamente las consultas de cada módulo, incluyendo filtros, paginación, búsquedas, informes, exportaciones, colaboradores, invitaciones, permisos Pro y enlaces profundos.
+- [ ] Validar adjuntos y avatares. Comparar permisos, contenido, tamaño, metadatos, caducidad de enlaces, borrado y recuperación. Separar archivos privados de recursos públicos.
+- [ ] Comprobar notificaciones Android en segundo plano, detección por correo, conciliación y deshacer. Cubrir deduplicación, notificaciones push, tareas programadas, tipos de cambio y funciones de IA.
+- [ ] Ensayar pagos, planes y facturación de Paddle y Mercado Pago en pruebas. Validar origen, reenvíos y eventos fuera de orden. Prevenir cobros, avisos y tareas duplicados durante el cambio.
+
+### B2. Rendimiento y comprobación en dispositivos
+
+- [ ] Correlacionar el panel de memoria y swap de Supabase con CPU, disco, conexiones, bloqueos y cancelaciones. Distinguir memoria de caché, tamaño de base y memoria disponible. Si falta acceso a una métrica, anotarlo.
+- [ ] Comparar la misma versión optimizada contra ambos servicios con los mismos datos, dispositivo, red, región y carga. Separar arranque en frío y en caliente, panel principal, movimientos, guardado local, confirmación remota y regreso del segundo plano.
+- [ ] Registrar tamaño de muestra, mediana, percentil 95, errores, reintentos y consumo. Como criterio inicial, propongo 100 repeticiones por flujo crítico en condiciones comparables y reducir al menos un 30 % el tiempo del percentil 95 de los flujos lentos sin empeorar el guardado ni la tasa de errores. Acordar los umbrales definitivos antes de medir.
+- [ ] Probar en iPhone, Android y web con Wi-Fi, red móvil, modo avión, cambio de red, cierre forzado, reapertura y dos dispositivos. Seguir la [guía de prueba física](OFFLINE_DEVICE_TEST.md) y comprobar el [cifrado local](OFFLINE_ENCRYPTION.md) en los binarios usados.
+- [ ] Si se tocan pestañas, listas o gestos, verificar en iOS las filas 1, 2 y 4 al alternar Movimientos → Cuentas → Movimientos, con y sin desplazamiento, conservando filtros y posición.
+- [ ] Separar resultados de compilación, publicación e instalación efectiva. Registrar versión y dispositivo. Preparar la distribución de la optimización móvil pendiente y su reversión.
+
+### B3. Ensayo de migración y recuperación
+
+- [ ] Ensayar exportación, transformación, carga y repetición con datos ficticios. Verificar recuentos por espacio y tabla, relaciones, identificadores, fechas, archivos, permisos y saldos exactos. Medir duración y espacio necesario.
+- [ ] Preparar copias cifradas de datos, objetos y configuración. Probar restauración en un destino aislado y documentar tiempo de recuperación y pérdida máxima tolerable. Revisar [restauración de D1](https://developers.cloudflare.com/d1/reference/time-travel/).
+- [ ] Ensayar el cambio con escrituras concurrentes y teléfonos desconectados. Definir punto de corte, tratamiento de reservas de ID, confirmaciones, últimos cambios y operaciones que llegan tarde.
+- [ ] Ensayar el regreso a Supabase **después** de escribir en D1. Reaplicar una sola vez las operaciones nuevas, reconciliar archivos y verificar todos los saldos antes de reabrir escrituras.
+- [ ] Presentar coste y rendimiento medidos, diferencias funcionales, riesgos, ventana de cambio y responsables de reversión. Aplazar el cambio ante accesos indebidos, diferencias financieras, pérdidas, duplicados, restauración fallida o costes fuera del presupuesto acordado.
+
+## C · Cambio de producción con autorización expresa
+
+- [ ] Confirmar alcance, cuenta, límite de gasto, tratamiento de datos reales y ventana de cambio. Registrar versiones, destino de escritura y copia recuperable antes del primer traslado.
+- [ ] Validar con un espacio piloto autorizado. Comparar lecturas sin provocar cobros, notificaciones ni escrituras dobles. Comprobar clientes antiguos y colas sin enviar.
+- [ ] Migrar por grupos de espacios. En cada grupo conciliar los últimos cambios, validar acceso y saldos y observar latencia, errores, colas y gasto. Ante una desviación crítica, detener la ampliación y ejecutar la reversión ensayada.
+- [ ] Comprobar tras el cambio los procesos diarios y recurrentes, cierres de mes, cobros, restauración, bajas y revocaciones. Comparar la factura con la estimación.
+- [ ] Mantener Supabase recuperable durante el periodo acordado. Retirar exclusivamente los servicios aprobados al finalizar la coexistencia. Verificar que DarkFit y los demás proyectos queden intactos.
+- [ ] Entregar diagrama final, inventario actualizado, pruebas, informe de conciliación, coste, alertas, instrucciones de recuperación y riesgos aceptados. Documentar las dependencias que permanezcan activas.
+
+## Comandos de referencia
+
+Desde la raíz de DarkMoneyApp, con las dependencias móviles instaladas. En PowerShell se puede usar `npm.cmd` si la política local bloquea `npm.ps1`.
+
+```sh
+npm ci --prefix experiments/cloudflare
+npm test --prefix experiments/cloudflare
+node --test supabase/tests/budget-progress.test.mjs
+npm run test:offline-e2e
+npm run test:catalog-money
+npm run test:accounts
+npm run test:movements
+npm run test:dashboard
+npm run test:parity
+npm test -- --ci
+node vendor/verify.mjs
+npm run typecheck
+npm run lint
+git diff --check
+```
+
+Al tocar los clientes, añadir la exportación para iOS y Android, la compilación web y sus suites de paridad, pagos, suscripciones y cola offline. Seguir las instrucciones de cada repositorio y separar los commits por unidad lógica. Documentar cada migración nueva de Supabase en el diccionario local. El último lint global registró 34 errores de la regla ausente `import/first` y 420 advertencias. Comparar con la línea de base de cada ejecución.
