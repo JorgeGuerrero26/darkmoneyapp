@@ -31,12 +31,14 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ### A2. Diseño y privacidad
 
-- [ ] Definir qué datos deben quedar en el dispositivo, cuáles se sincronizan y cuáles necesitan procesar el servidor, los proveedores de IA y los servicios de correo. Documentar exposición, retención y eliminación por flujo.
-- [ ] Comparar D1 compartida y partición por espacio. Estimar capacidad, concurrencia, incorporación y expulsión de miembros, acceso compartido y restauración. Identificar qué componentes conviene mantener en Supabase.
-- [ ] Diseñar la API del Worker con identidad verificada por el servidor. Usar una identidad simulada únicamente en pruebas. El cliente nunca decide por sí solo su usuario, rol o plan.
-- [ ] Traducir las reglas de acceso por operación. Cubrir dueño, administrador, miembro, lector, invitado limitado a una obligación, usuario externo y anónimo. Verificar tanto lectura como escritura, agregados, archivos y revocación.
-- [ ] Aplicar consultas parametrizadas, validación de entradas y límites de página y lote. Excluir respuestas privadas de la caché compartida. Asegurar que errores, métricas y trazas no expongan información financiera.
-- [ ] Definir el alcance del cifrado en el dispositivo y de extremo a extremo. D1 usa [claves gestionadas por Cloudflare](https://developers.cloudflare.com/d1/reference/data-security/). Si se requiere ocultar contenido al proveedor, probar cifrado en el cliente, recuperación, rotación, nuevo dispositivo y acceso compartido. Documentar efectos en búsquedas, alertas, informes e IA.
+29-12-2026 · [Matriz, retención, arquitectura y límites del ensayo](cloudflare/privacidad.md). Pruebas de autorización y sobres de claves en access.test.mjs.
+
+- [x] Definir qué datos deben quedar en el dispositivo, cuáles se sincronizan y cuáles necesitan procesar el servidor, los proveedores de IA y los servicios de correo. Documentar exposición, retención y eliminación por flujo.
+- [x] Comparar D1 compartida y partición por espacio. Estimar capacidad, concurrencia, incorporación y expulsión de miembros, acceso compartido y restauración. Identificar qué componentes conviene mantener en Supabase.
+- [x] Diseñar la API del Worker con identidad verificada por el servidor. Usar una identidad simulada únicamente en pruebas. El cliente nunca decide por sí solo su usuario, rol o plan.
+- [x] Traducir las reglas de acceso por operación. Cubrir dueño, administrador, miembro, lector, invitado limitado a una obligación, usuario externo y anónimo. Verificar tanto lectura como escritura, agregados, archivos y revocación.
+- [x] Aplicar consultas parametrizadas, validación de entradas y límites de página y lote. Excluir respuestas privadas de la caché compartida. Asegurar que errores, métricas y trazas no expongan información financiera.
+- [x] Definir el alcance del cifrado en el dispositivo y de extremo a extremo. D1 usa [claves gestionadas por Cloudflare](https://developers.cloudflare.com/d1/reference/data-security/). Si se requiere ocultar contenido al proveedor, probar cifrado en el cliente, recuperación, rotación, nuevo dispositivo y acceso compartido. Documentar efectos en búsquedas, alertas, informes e IA.
 
 ### A3. Datos y descargas completas
 
