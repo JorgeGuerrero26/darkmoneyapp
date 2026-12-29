@@ -1,0 +1,133 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import "tsx/cjs";
+import { server } from "./server.mjs";
+import { writableTables } from "./columns.mjs";
+
+const require = createRequire(import.meta.url);
+const { SyncEngine } = require("../../lib/offline/sync-engine.ts");
+const { createTestDriver } = require("../../lib/offline/__tests__/helpers/node-sqlite-driver.ts");
+const { createMovementLocal } = require("../../lib/offline/movement-writes.ts");
+const { countOutbox } = require("../../lib/offline/outbox.ts");
+const stamp = "2024-02-29T23:59:59.123456Z";
+const move = { movement_type: "expense", occurred_at: stamp, source_account_id: 1, source_amount: "2.50" };
+const insert = (table, row_id, fields) => ({ op_id: randomUUID(), workspace_id: 1, kind: "insert",
+  row_id, table, fields, base_updated_at: null });
+const group = (...ops) => {
+  const group_id = randomUUID();
+  return ops.map(o => ({ ...o, group_id, group_size: ops.length }));
+};
+async function setup(t) {
+  const d = await server();
+  t.after(d.close);
+  const uid = randomUUID();
+  await d.addMember(1, uid, "owner");
+  await d.db.exec("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'other')");
+  return { ...d, uid, a: d.transportFor(uid), b: d.transportFor(uid) };
+}
+
+test("parallel reservations, stale devices, replay, validation and scoped writes", async t => {
+  const { a, b, db, transportFor, addMember } = await setup(t);
+  for (const table of writableTables) {
+    const ids = (await Promise.all([a,b,a,b].map(tx => tx.reserveIds(1,table,4)))).flat();
+    assert.equal(new Set(ids).size, 16);
+    assert.equal(Math.min(...ids), table === "accounts" ? 3 : 1);
+  }
+  await assert.rejects(a.reserveIds(1,"accounts",501), /400/);
+  await assert.rejects(a.reserveIds(1,"sequences",1), /400/);
+  await assert.rejects(a.pushBatch(Array.from({ length: 101 }, () => insert("movements",1,move))), /400/);
+  for (const role of ["admin", "member", "viewer", "guest", "outside"]) {
+    const uid = randomUUID();
+    if (!["outside","guest"].includes(role)) await addMember(1, uid, role);
+    const tx = transportFor(uid);
+    const op = insert("accounts", role === "admin" ? 3 : 4, { name: role, workspace_id: 2, created_by_user_id: randomUUID() });
+    if (["admin","member"].includes(role)) {
+      const [r] = await tx.pushBatch([op]);
+      assert.equal(r.row.workspace_id, 1);
+      assert.equal(r.row.created_by_user_id, uid);
+    } else {
+      await assert.rejects(tx.pushBatch([op]), /403/);
+      await assert.rejects(tx.reserveIds(1,"accounts",2), /403/);
+    }
+  }
+  const op = insert("movements", 1, move);
+  const pair = await Promise.all([a.pushBatch([op]), b.pushBatch([op])]);
+  assert.equal(pair.flat().filter(x => x.replayed).length, 1);
+  assert.equal((await b.pushBatch([{ ...op, fields: { ...move, source_amount: "99.00" } }]))[0].status, "rejected");
+  const edits = ["1.25","8.10"].map(amount => ({ ...insert("movements",1,{ source_amount: amount }),
+    kind: "update", base_updated_at: pair[0][0].row.updated_at }));
+  const statuses = (await Promise.all([a.pushBatch([edits[0]]), b.pushBatch([edits[1]])])).flat().map(r => r.status);
+  assert.deepEqual(statuses.sort(), ["applied","review"]);
+  assert.equal((await a.pushBatch([{ ...edits[0], op_id: randomUUID(), kind: "delete" }]))[0].code, "edited_since");
+  for (const fields of [{ source_account_id: 2 }, { source_amount: "12x" }, { "x) VALUES (1)--": 1 }]) {
+    assert.equal((await b.pushBatch([insert("movements", 2, { ...move, ...fields })]))[0].status, "rejected");
+  }
+  assert.equal((await db.prepare("SELECT count(*) n FROM movements").first()).n, 1);
+});
+
+test("D1 batch rolls back actual SQL errors at every position, business errors and receipts", async t => {
+  const { a, b, db } = await setup(t);
+  await db.exec([
+    "INSERT INTO counterparties(workspace_id,name,type) VALUES(1,'fixture','person')",
+    "INSERT INTO obligations(workspace_id,counterparty_id,principal_amount,direction) VALUES(1,1,'5.00','payable')",
+  ].join(";\n"));
+  const make = n => group(insert("movements", n, { ...move, movement_type: "obligation_payment", obligation_id: 1 }),
+    insert("obligation_events", n, { event_type: "payment", event_date: "2024-02-29", obligation_id: 1, movement_id: n, amount: "2.50" }),
+    insert("movements", n + 1, move));
+  const counts = async () => (await db.batch(["movements","obligation_events","sync_applied_ops"].map(k =>
+    db.prepare("SELECT count(*) n FROM " + k)))).map(r => r.results[0].n);
+  for (const i of [0,1,2]) {
+    const ops = make(10);
+    const { table, row_id } = ops[i];
+    await db.prepare(`CREATE TRIGGER fail BEFORE INSERT ON ${table} WHEN NEW.id=${row_id}
+      BEGIN SELECT RAISE(ABORT,'CHECK constraint failed'); END`).run();
+    assert.ok((await a.pushBatch(ops)).every(r => r.status === "rejected"));
+    assert.deepEqual(await counts(), [0,0,0]);
+    await db.prepare("DROP TRIGGER fail").run();
+  }
+  const ops = make(20);
+  ops[1].fields.amount = "5.01";
+  ops[0].fields.source_amount = "5.01";
+  const separate = insert("accounts", 5, { name: "independent" });
+  const result = await a.pushBatch([...ops, separate]);
+  assert.deepEqual(result.map(x => x.code ?? x.status), ["group_failed","check_violation","group_failed","applied"]);
+  assert.deepEqual(await counts(), [0,0,1]);
+  ops[1].fields.amount = "2.50";
+  assert.equal((await a.pushBatch(ops))[1].code, "check_violation"); // mismatched movement
+  ops[0].fields.source_amount = "2.50";
+  await a.pushBatch(ops); // Response discarded, client retries on another device.
+  assert.ok((await b.pushBatch(ops)).every(r => r.replayed));
+  assert.deepEqual(await counts(), [2,1,4]);
+  const competing = (await Promise.all([a.pushBatch(make(30)), b.pushBatch(make(40))])).flat();
+  assert.equal(competing.filter(r => r.status === "applied").length, 3);
+  assert.deepEqual(await counts(), [4,2,7]);
+});
+
+test("cold SyncEngine, expired session, revoked access, separate device stores per identity", async t => {
+  const { uid, a, b, db, transportFor, addMember } = await setup(t);
+  const phone = createTestDriver();
+  let clock = Date.now();
+  const boot = (transport, store = phone) => new SyncEngine({ db: store, transport, now: () => clock });
+  assert.equal((await boot(a).syncNow(1)).hydrated, true);
+  const item = await createMovementLocal(phone, { workspaceId: 1, userId: uid, fields: { ...move, description: "fixture" }, nowIso: stamp });
+  assert.ok(item);
+  a.expire();
+  assert.match((await boot(a).syncNow(1)).error, /401/);
+  assert.equal(await countOutbox(phone), 1);
+  await db.prepare("DELETE FROM workspace_members WHERE user_id=?").bind(uid).run();
+  clock += 3600000;
+  assert.match((await boot(b).syncNow(1)).error, /403/);
+  assert.equal(await countOutbox(phone), 1);
+  const second = randomUUID();
+  const clean = createTestDriver();
+  await addMember(1, second);
+  assert.equal((await boot(transportFor(second), clean).syncNow(1)).hydrated, true);
+  assert.equal(await countOutbox(clean), 0);
+  assert.equal((await clean.get("SELECT count(*) n FROM movements")).n, 0);
+  await addMember(1, uid);
+  clock += 3600000;
+  assert.equal((await boot(b).syncNow(1)).applied, 1);
+  assert.equal(await countOutbox(phone), 0);
+});

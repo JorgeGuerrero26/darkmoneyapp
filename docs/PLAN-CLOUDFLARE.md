@@ -53,13 +53,15 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ### A4. Escrituras y pruebas financieras
 
-- [ ] Implementar `reserve_ids` por tabla y comprobar concurrencia entre dispositivos, agotamiento de reservas, reinicio, IDs existentes y referencias entre filas creadas sin conexión.
-- [ ] Implementar `push_batch` para altas, cambios, anulaciones y bajas. Mantener `op_id`, versión base y resultados `applied`, `merged`, `review`, `noop` y `rejected`.
-- [ ] Reproducir el reintento tras perder la respuesta de una escritura confirmada. La deduplicación y el cambio financiero deben quedar guardados juntos. Repetir desde dos dispositivos.
-- [ ] Hacer atómicos los grupos de operaciones. Simular fallos en la primera, intermedia y última escritura, grupo incompleto y reenvío. Verificar que un grupo fallido deje intactos saldo, eventos y registro de deduplicación, y que los grupos independientes mantengan su resultado. Evaluar los [lotes transaccionales de D1](https://developers.cloudflare.com/d1/worker-api/d1-database/) y probar también rechazos de negocio que no lanzan error SQL.
+29-12-2026 · [Escrituras y reinicios](../experiments/cloudflare/write.test.mjs) y [66 escenarios offline](../experiments/cloudflare/offline.test.mjs) en el entorno de A1.
+
+- [x] Implementar `reserve_ids` por tabla y comprobar concurrencia entre dispositivos, agotamiento de reservas, reinicio, IDs existentes y referencias entre filas creadas sin conexión.
+- [x] Implementar `push_batch` para altas, cambios, anulaciones y bajas. Mantener `op_id`, versión base y resultados `applied`, `merged`, `review`, `noop` y `rejected`.
+- [x] Reproducir el reintento tras perder la respuesta de una escritura confirmada. La deduplicación y el cambio financiero deben quedar guardados juntos. Repetir desde dos dispositivos.
+- [x] Hacer atómicos los grupos de operaciones. Simular fallos en la primera, intermedia y última escritura, grupo incompleto y reenvío. Verificar que un grupo fallido deje intactos saldo, eventos y registro de deduplicación, y que los grupos independientes mantengan su resultado. Evaluar los [lotes transaccionales de D1](https://developers.cloudflare.com/d1/worker-api/d1-database/) y probar también rechazos de negocio que no lanzan error SQL.
 - [ ] Comparar cuentas, ingresos, gastos, transferencias entre monedas, ajustes, reembolsos, divisiones, tarjetas, créditos, deudas, abonos parciales, sobrepagos, presupuestos, suscripciones e ingresos recurrentes.
 - [ ] Contrastar con PostgreSQL y los cálculos de DarkMoneyShared por cuenta, moneda, periodo y espacio. Verificar historial, saldo inicial y final, neto, cuotas, importes pendientes, alertas y reportes. Toda diferencia debe tener explicación y prueba.
-- [ ] Simular reinicios, dos ediciones simultáneas, borrado frente a edición, pérdida de red, sesión expirada y revocación mientras quedan escrituras en cola. Proteger la información del usuario anterior al cambiar de cuenta.
+- [x] Simular reinicios, dos ediciones simultáneas, borrado frente a edición, pérdida de red, sesión expirada y revocación mientras quedan escrituras en cola. Proteger la información del usuario anterior al cambiar de cuenta.
 
 ### A5. Cierre del primer objetivo
 

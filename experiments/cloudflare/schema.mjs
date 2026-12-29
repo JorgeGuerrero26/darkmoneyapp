@@ -1,6 +1,6 @@
 import { columns, child, events } from "./columns.mjs";
 
-const parents = {
+export const parents = {
   account_id: "accounts", source_account_id: "accounts", destination_account_id: "accounts",
   settlement_account_id: "accounts", counterparty_id: "counterparties", payer_party_id: "counterparties",
   vendor_party_id: "counterparties", obligation_id: "obligations", subscription_id: "subscriptions",
