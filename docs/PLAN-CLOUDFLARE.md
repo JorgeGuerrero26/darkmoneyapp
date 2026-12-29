@@ -21,11 +21,13 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ### A1. Reproducir y definir qué se compara
 
-- [ ] Correr los comandos de referencia al final del documento. Registrar fallos previos, versión de Node, commit y configuración del simulador. Repetir el piloto desde una instalación limpia.
-- [ ] Inventariar dependencias de `DarkMoneyApp`, la web `../DarkMoney` y `../DarkMoneyShared`. Identificar consultas directas, funciones remotas, archivos, sesiones, tareas programadas y procesos que escriben con la app cerrada.
-- [ ] Preparar una matriz por recurso con operación, cliente, origen actual, permisos, regla de negocio, destino propuesto y prueba. Reconciliar el inventario observado de 50 tablas públicas, 9 vistas, 44 funciones SQL propias, 37 triggers, 135 políticas públicas, 46 Edge Functions, 5 tareas programadas y 2 depósitos de archivos. Clasificar cada pieza como conservar, adaptar, sustituir o retirar.
-- [ ] Reproducir la carga actual con datos generados de forma determinista. Incluir espacios personales y compartidos, usuarios sin acceso, historiales pequeños y grandes, cuentas en distintas monedas y datos incompletos válidos.
-- [ ] Instrumentar por separado la espera de sesión, cola local, solicitudes, consultas, reintentos y actualización de pantalla. Medir cuántas peticiones y bytes se ahorran con `49842d84`. Evitar guardar descripciones, importes personales, tokens o cuerpos de petición.
+29-12-2026 · [Entorno, inventario, línea base y mediciones](cloudflare/inventario.md).
+
+- [x] Correr los comandos de referencia al final del documento. Registrar fallos previos, versión de Node, commit y configuración del simulador. Repetir el piloto desde una instalación limpia.
+- [x] Inventariar dependencias de `DarkMoneyApp`, la web `../DarkMoney` y `../DarkMoneyShared`. Identificar consultas directas, funciones remotas, archivos, sesiones, tareas programadas y procesos que escriben con la app cerrada.
+- [x] Preparar una matriz por recurso con operación, cliente, origen actual, permisos, regla de negocio, destino propuesto y prueba. Reconciliar el inventario observado de 50 tablas públicas, 9 vistas, 44 funciones SQL propias, 37 triggers, 135 políticas públicas, 46 Edge Functions, 5 tareas programadas y 2 depósitos de archivos. Clasificar cada pieza como conservar, adaptar, sustituir o retirar.
+- [x] Reproducir la carga actual con datos generados de forma determinista. Incluir espacios personales y compartidos, usuarios sin acceso, historiales pequeños y grandes, cuentas en distintas monedas y datos incompletos válidos.
+- [x] Instrumentar por separado la espera de sesión, cola local, solicitudes, consultas, reintentos y actualización de pantalla. Medir cuántas peticiones y bytes se ahorran con `49842d84`. Evitar guardar descripciones, importes personales, tokens o cuerpos de petición.
 
 ### A2. Diseño y privacidad
 

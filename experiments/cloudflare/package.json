@@ -6,6 +6,7 @@
     "test": "cd ../.. && node --test experiments/cloudflare/pull.test.mjs"
   },
   "devDependencies": {
-    "miniflare": "5.20261217.1"
+    "miniflare": "5.20261217.1",
+    "tsx": "4.23.18"
   }
 }
