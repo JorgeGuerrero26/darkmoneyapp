@@ -19,7 +19,14 @@ export function utc(value) {
 // Same ties-away-from-zero rule as PostgreSQL numeric(p,s).
 export function decimal(input, scale, precision = 18) {
   check(typeof input === "number" || typeof input === "string");
-  const s = String(input);
+  let s = String(input);
+  // Small numeric FX rates may arrive as 1e-8 after JSON parsing.
+  const scientific = typeof input === "number" && /^(-?)(\d)(?:\.(\d+))?e-(\d+)$/.exec(s);
+  if (scientific) {
+    const [, sign, first, fraction = "", exponent] = scientific;
+    check(Number(exponent) <= 48);
+    s = sign + "0." + "0".repeat(Number(exponent) - 1) + first + fraction;
+  }
   check(s.length <= 64 && /^-?\d+(\.\d+)?$/.test(s));
   const [whole, frac = ""] = s.replace("-", "").split(".");
   let n = BigInt(whole + frac.padEnd(scale, "0").slice(0, scale));

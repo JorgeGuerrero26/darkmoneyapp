@@ -13,9 +13,9 @@ const canWrite = "EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=? AN
 async function reserve({ sql, uid, ws }, { table, count }) {
   check(writableTables.includes(table) && id(count) && count <= 500);
   const result = await sql(`INSERT INTO sequences(name,last_id)
-    SELECT ?,COALESCE((SELECT max(id) FROM ${table}),0)+? WHERE ${canWrite}
+    SELECT ?,COALESCE((SELECT seq FROM sqlite_sequence WHERE name=?),0)+? WHERE ${canWrite}
     ON CONFLICT(name) DO UPDATE SET last_id=max(last_id+?,excluded.last_id) RETURNING last_id`,
-    table, count, ws, uid, count).first();
+    table, table, count, ws, uid, count).first();
   check(result && id(result.last_id), 403);
   return Array.from({ length: count }, (_, i) => result.last_id - count + i + 1);
 }
@@ -163,8 +163,16 @@ async function commit(ctx, ops, attempt = 0) {
         }
       }
       if (kind === "insert" && table === "movements" && fields.client_dedupe_key != null) {
-        const prev = await sql("SELECT id FROM movements WHERE workspace_id=? AND client_dedupe_key=?", ws, fields.client_dedupe_key).first();
-        if (prev) { result.status = "noop"; result.row_id = prev.id; }
+        const prev = await sql("SELECT * FROM movements WHERE workspace_id=? AND client_dedupe_key=?", ws, fields.client_dedupe_key).first();
+        if (prev) {
+          const core = ["movement_type","source_amount","destination_amount","source_account_id","destination_account_id",
+            "fx_rate","occurred_at","obligation_id","subscription_id"];
+          if (core.some(k => (fields[k] ?? null) !== prev[k]) || (fields.status ?? "posted") !== prev.status) {
+            return bad("duplicate");
+          }
+          result.status = "noop";
+          result.row_id = prev.id;
+        }
       }
       if (kind === "insert" && result.status !== "noop") {
         Object.assign(fields, { id: key, created_at: stamp, updated_at: stamp });

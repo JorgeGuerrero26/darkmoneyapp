@@ -65,6 +65,15 @@ test("parallel reservations, stale devices, replay, validation and scoped writes
     assert.equal((await b.pushBatch([insert("movements", 2, { ...move, ...fields })]))[0].status, "rejected");
   }
   assert.equal((await db.prepare("SELECT count(*) n FROM movements").first()).n, 1);
+  const keyed = { ...move, client_dedupe_key: "same", fx_rate: 1e-8 };
+  const [created] = await a.pushBatch([insert("movements", 2, keyed)]);
+  assert.equal(created.row.fx_rate, "0.00000001");
+  assert.equal((await b.pushBatch([insert("movements", 3, keyed)]))[0].status, "noop");
+  const changed = { ...keyed, source_amount: "9.99" };
+  assert.equal((await b.pushBatch([insert("movements", 4, changed)]))[0].code, "duplicate");
+  await db.prepare("INSERT INTO accounts(workspace_id,id,name) VALUES(1,1000,'old')").run();
+  await db.prepare("DELETE FROM accounts WHERE id=1000").run();
+  assert.deepEqual(await b.reserveIds(1,"accounts",1), [1001]);
 });
 
 test("D1 batch rolls back actual SQL errors at every position, business errors and receipts", async t => {
