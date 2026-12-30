@@ -23,6 +23,8 @@ Cinco operaciones confirmadas en cuatro lotes, con carrera de dos dispositivos s
 
 Al añadir el diario se repitió el ensayo cerrando SQLite y reconstruyendo el coordinador antes del retorno. El archivo vacío, el titular equivocado y una clave incorrecta se rechazaron. El coordinador recuperado arranca bloqueado. La vuelta volvió a conciliar las cinco operaciones y rechazó la reutilización de un ID con otro importe en ambos sentidos. En dos ejecuciones con otras pruebas concurrentes se observaron ventanas de corte de 738 y 1.278 ms y de regreso de 249 y 439 ms.
 
+En la ejecución final en serie de las 11 pruebas de B se midieron 27 ms de exportación y cifrado, 963 ms de carga y verificación, 1.193 ms de restauración verificada, 730 ms de corte y 231 ms de retorno con reinicio del coordinador. Las pruebas de copia y de corte usan escenarios distintos. No se suman estos tiempos para estimar una ventana de producción.
+
 ## Condiciones para repetir
 
 La exclusión de escritores vive en un único proceso de prueba. La clave se mantuvo en memoria y se borró el archivo temporal del diario al terminar. Se reinició el coordinador con PG y D1 disponibles. Para sobrevivir a la pérdida de la máquina hacen falta almacenamiento externo del diario, custodia separada de la clave y una barrera distribuida de escritura. El piloto no restaura los 50 recursos públicos, reglas RLS completas ni proveedores. Antes de producción hay que coordinar versiones antiguas, impedir escrituras directas, verificar todos los escritores y realizar una restauración en infraestructura de pruebas.

@@ -74,9 +74,11 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ## B · Integración y validación antes de migrar
 
+**30-12-2026 · [Informe local y decisión](cloudflare/fase-b.md).** B3 completado en el laboratorio. B1 y B2 pendientes de servicios externos, métricas y equipos reales. El control de gestos es condicional y no aplica. PostgreSQL continúa como único escritor. Se aplaza C por rendimiento y validaciones pendientes. La [guía de reproducción](../experiments/cloudflare/README.md) identifica las dependencias y la rama web local.
+
 ### B1. Identidad, clientes y servicios
 
-30-12-2026 · [Alcance, límites y comprobaciones de Auth](cloudflare/fase-b.md). Solo pruebas locales, sin despliegue.
+30-12-2026 · [Auth, clientes y R2](cloudflare/fase-b.md) y [pruebas de cobros y tareas](cloudflare/fase-b.md#cobros-avisos-y-automatizaciones). Pendientes Google real, Android en segundo plano, push, servicios externos y facturación con los proveedores. Solo pruebas locales, sin despliegue.
 
 - [x] Preparar un entorno de pruebas aislado con datos sintéticos, secretos independientes y métricas sin datos personales. Definir límites de consumo y alertas. Confirmar el coste antes de activar recursos de pago.
 - [ ] Evaluar mantener Supabase Auth inicialmente. Probar registro, correo y contraseña, Google, recuperación, renovación, expiración, cierre de sesión, revocación y eliminación de cuenta. Preservar IDs y planificar qué ocurre con las sesiones ya instaladas.
@@ -92,20 +94,20 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 - [ ] Correlacionar el panel de memoria y swap de Supabase con CPU, disco, conexiones, bloqueos y cancelaciones. Distinguir memoria de caché, tamaño de base y memoria disponible. Si falta acceso a una métrica, anotarlo.
 - [ ] Comparar la misma versión optimizada contra ambos servicios con los mismos datos, dispositivo, red, región y carga. Separar arranque en frío y en caliente, panel principal, movimientos, guardado local, confirmación remota y regreso del segundo plano.
-- [x] Registrar tamaño de muestra, mediana, percentil 95, errores, reintentos y consumo. Como criterio inicial, propongo 100 repeticiones por flujo crítico en condiciones comparables y reducir al menos un 30 % el tiempo del percentil 95 de los flujos lentos sin empeorar el guardado ni la tasa de errores. Acordar los umbrales definitivos antes de medir.
+- [x] Registrar tamaño de muestra, mediana, percentil 95, errores, reintentos y consumo. Criterio acordado antes de medir el 30-12-2026, 100 repeticiones por flujo crítico en condiciones comparables y reducir al menos un 30 % el tiempo del percentil 95 de los flujos lentos sin empeorar el guardado ni la tasa de errores.
 - [ ] Probar en iPhone, Android y web con Wi-Fi, red móvil, modo avión, cambio de red, cierre forzado, reapertura y dos dispositivos. Seguir la [guía de prueba física](OFFLINE_DEVICE_TEST.md) y comprobar el [cifrado local](OFFLINE_ENCRYPTION.md) en los binarios usados.
 - [ ] Si se tocan pestañas, listas o gestos, verificar en iOS las filas 1, 2 y 4 al alternar Movimientos → Cuentas → Movimientos, con y sin desplazamiento, conservando filtros y posición.
 - [x] Separar resultados de compilación, publicación e instalación efectiva. Registrar versión y dispositivo. Preparar la distribución de la optimización móvil pendiente y su reversión.
 
 ### B3. Ensayo de migración y recuperación
 
-30-12-2026 · [Ensayo sintético, resultados, ventana y límites de recuperación](cloudflare/retorno-b.md).
+30-12-2026 · [Ensayo sintético, resultados, ventana y límites de recuperación](cloudflare/retorno-b.md) y [coste, diferencias y decisión](cloudflare/fase-b.md#resultado-y-decisión).
 
 - [x] Ensayar exportación, transformación, carga y repetición con datos ficticios. Verificar recuentos por espacio y tabla, relaciones, identificadores, fechas, archivos, permisos y saldos exactos. Medir duración y espacio necesario.
 - [x] Preparar copias cifradas de datos, objetos y configuración. Probar restauración en un destino aislado y documentar tiempo de recuperación y pérdida máxima tolerable. Revisar [restauración de D1](https://developers.cloudflare.com/d1/reference/time-travel/).
 - [x] Ensayar el cambio con escrituras concurrentes y teléfonos desconectados. Definir punto de corte, tratamiento de reservas de ID, confirmaciones, últimos cambios y operaciones que llegan tarde.
 - [x] Ensayar el regreso a Supabase **después** de escribir en D1. Reaplicar una sola vez las operaciones nuevas, reconciliar archivos y verificar todos los saldos antes de reabrir escrituras.
-- [ ] Presentar coste y rendimiento medidos, diferencias funcionales, riesgos, ventana de cambio y responsables de reversión. Aplazar el cambio ante accesos indebidos, diferencias financieras, pérdidas, duplicados, restauración fallida o costes fuera del presupuesto acordado.
+- [x] Presentar coste y rendimiento medidos, diferencias funcionales, riesgos, ventana de cambio y responsables de reversión. Aplazar el cambio ante accesos indebidos, diferencias financieras, pérdidas, duplicados, restauración fallida o costes fuera del presupuesto acordado.
 
 ## C · Cambio de producción con autorización expresa
 
@@ -123,6 +125,8 @@ Desde la raíz de DarkMoneyApp, con las dependencias móviles instaladas. En Pow
 ```sh
 npm ci --prefix experiments/cloudflare
 npm test --prefix experiments/cloudflare
+# B requiere Docker y la copia de pruebas web indicada en experiments/cloudflare/README.md
+npm run test:b --prefix experiments/cloudflare
 node --test supabase/tests/budget-progress.test.mjs
 npm run test:offline-e2e
 npm run test:catalog-money
