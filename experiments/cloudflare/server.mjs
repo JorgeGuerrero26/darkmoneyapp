@@ -1,13 +1,17 @@
 import { local } from "./local.mjs";
 import { migrate } from "./schema.mjs";
 
-export async function server({ legacyFixture = false, verify } = {}) {
+export async function server({ legacyFixture = false, verify, accountsOnly = false } = {}) {
   const env = await local(["access", "columns", "values", "read", "schema", "write"], `
-    import { api } from "./access.mjs";
+    import { api, check } from "./access.mjs";
     import { read } from "./read.mjs";
     import { write } from "./write.mjs";
-    export default api((ctx,path,body) => ["reserve_ids","push_batch"].includes(path)
-      ? write(ctx,path,body) : read(ctx,path,body));
+    export default api((ctx,path,body) => {
+      if (${accountsOnly === true}) {
+        check(path === "pull_changes" && body.tables?.length === 1 && body.tables[0] === "accounts",403);
+      }
+      return ["reserve_ids","push_batch"].includes(path) ? write(ctx,path,body) : read(ctx,path,body);
+    }, ${accountsOnly === true});
   `, verify);
   try { await migrate(env.db, legacyFixture); }
   catch (error) { await env.close(); throw error; }

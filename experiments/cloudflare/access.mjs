@@ -45,7 +45,7 @@ async function resources(ctx, path, body) {
   return row;
 }
 
-export function api(sync) {
+export function api(sync, accountsOnly = false) {
   return { async fetch(req, env) {
     const headers = { "Cache-Control": "private, no-store", "Vary": "Authorization" };
     const reply = (data, status = 200) => Response.json(data, { status, headers });
@@ -65,6 +65,7 @@ export function api(sync) {
       const body = await req.json().catch(() => null);
       check(object(body) && id(body.ws));
       const path = new URL(req.url).pathname.slice(1);
+      if (accountsOnly) check(path === "pull_changes",403);
       const totals = { queries: 0, read: 0, written: 0 };
       const count = result => {
         totals.queries++;

@@ -80,8 +80,8 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 - [x] Preparar un entorno de pruebas aislado con datos sintéticos, secretos independientes y métricas sin datos personales. Definir límites de consumo y alertas. Confirmar el coste antes de activar recursos de pago.
 - [ ] Evaluar mantener Supabase Auth inicialmente. Probar registro, correo y contraseña, Google, recuperación, renovación, expiración, cierre de sesión, revocación y eliminación de cuenta. Preservar IDs y planificar qué ocurre con las sesiones ya instaladas.
-- [ ] Integrar móvil y web mediante un selector de backend por entorno y espacio. Definir cómo convivirán versiones antiguas y nuevas. Mantener un único destino de escritura por espacio.
-- [ ] Migrar o conservar explícitamente las consultas de cada módulo, incluyendo filtros, paginación, búsquedas, informes, exportaciones, colaboradores, invitaciones, permisos Pro y enlaces profundos.
+- [x] Integrar móvil y web mediante un selector de backend por entorno y espacio. Definir cómo convivirán versiones antiguas y nuevas. Mantener un único destino de escritura por espacio.
+- [x] Migrar o conservar explícitamente las consultas de cada módulo, incluyendo filtros, paginación, búsquedas, informes, exportaciones, colaboradores, invitaciones, permisos Pro y enlaces profundos.
 - [ ] Validar adjuntos y avatares. Comparar permisos, contenido, tamaño, metadatos, caducidad de enlaces, borrado y recuperación. Separar archivos privados de recursos públicos.
 - [ ] Comprobar notificaciones Android en segundo plano, detección por correo, conciliación y deshacer. Cubrir deduplicación, notificaciones push, tareas programadas, tipos de cambio y funciones de IA.
 - [ ] Ensayar pagos, planes y facturación de Paddle y Mercado Pago en pruebas. Validar origen, reenvíos y eventos fuera de orden. Prevenir cobros, avisos y tareas duplicados durante el cambio.

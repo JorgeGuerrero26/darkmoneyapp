@@ -6,6 +6,7 @@ import type { WorkspaceInvitationStatus } from "../../types/domain";
 
 import { UNIVERSAL_LINK_HOST } from "../../constants/config";
 import { supabase, supabaseAnonKey, supabaseUrl } from "../../lib/supabase";
+import { selectLabAccounts } from "./lab-accounts";
 import { SAVE_CEILING_MS } from "../../lib/fetch-timeout-budget";
 import { withTimeout } from "../../lib/promise-utils";
 import { STALE, queryClient, recoverSession } from "../../lib/query-client";
@@ -1049,8 +1050,18 @@ export async function fetchWorkspaceSnapshot(
     }),
   );
 
+  const reader = supabase;
+  const accountRows = await selectLabAccounts({
+    development: typeof __DEV__ !== "undefined" && __DEV__,
+    url: supabaseUrl,
+    spaces: process.env.EXPO_PUBLIC_D1_LAB_SPACES,
+  }, activeWorkspaceId, accountsResult.data ?? [], async body => {
+    const { data, error } = await reader.functions.invoke("pull_changes", { body });
+    if (error) throw new Error("No se pudo comprobar la réplica local de cuentas.");
+    return data;
+  });
   const accounts: AccountSummary[] = buildAccountSummaries(
-    (await withLocalRows(activeWorkspaceId, "accounts", accountsResult.data ?? [])) as any[],
+    (await withLocalRows(activeWorkspaceId, "accounts", accountRows)) as any[],
     await withLocalBalanceRows(activeWorkspaceId, (accountBalancesResult.data ?? []) as AccountBalanceRow[]),
   );
 
