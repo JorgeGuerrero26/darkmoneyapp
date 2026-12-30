@@ -88,14 +88,14 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ### B2. Rendimiento y comprobación en dispositivos
 
-30-12-2026 · [Diagnóstico parcial y umbrales acordados](cloudflare/fase-b.md). Las pruebas físicas se registran por separado.
+30-12-2026 · [Diagnóstico parcial](cloudflare/fase-b.md) y [100 muestras por flujo, límites y preparación del candidato](cloudflare/medicion-b.md). El resultado local no cumple el umbral acordado. Faltan las pruebas físicas. El control de gestos no aplica a estos cambios.
 
 - [ ] Correlacionar el panel de memoria y swap de Supabase con CPU, disco, conexiones, bloqueos y cancelaciones. Distinguir memoria de caché, tamaño de base y memoria disponible. Si falta acceso a una métrica, anotarlo.
 - [ ] Comparar la misma versión optimizada contra ambos servicios con los mismos datos, dispositivo, red, región y carga. Separar arranque en frío y en caliente, panel principal, movimientos, guardado local, confirmación remota y regreso del segundo plano.
-- [ ] Registrar tamaño de muestra, mediana, percentil 95, errores, reintentos y consumo. Como criterio inicial, propongo 100 repeticiones por flujo crítico en condiciones comparables y reducir al menos un 30 % el tiempo del percentil 95 de los flujos lentos sin empeorar el guardado ni la tasa de errores. Acordar los umbrales definitivos antes de medir.
+- [x] Registrar tamaño de muestra, mediana, percentil 95, errores, reintentos y consumo. Como criterio inicial, propongo 100 repeticiones por flujo crítico en condiciones comparables y reducir al menos un 30 % el tiempo del percentil 95 de los flujos lentos sin empeorar el guardado ni la tasa de errores. Acordar los umbrales definitivos antes de medir.
 - [ ] Probar en iPhone, Android y web con Wi-Fi, red móvil, modo avión, cambio de red, cierre forzado, reapertura y dos dispositivos. Seguir la [guía de prueba física](OFFLINE_DEVICE_TEST.md) y comprobar el [cifrado local](OFFLINE_ENCRYPTION.md) en los binarios usados.
 - [ ] Si se tocan pestañas, listas o gestos, verificar en iOS las filas 1, 2 y 4 al alternar Movimientos → Cuentas → Movimientos, con y sin desplazamiento, conservando filtros y posición.
-- [ ] Separar resultados de compilación, publicación e instalación efectiva. Registrar versión y dispositivo. Preparar la distribución de la optimización móvil pendiente y su reversión.
+- [x] Separar resultados de compilación, publicación e instalación efectiva. Registrar versión y dispositivo. Preparar la distribución de la optimización móvil pendiente y su reversión.
 
 ### B3. Ensayo de migración y recuperación
 
