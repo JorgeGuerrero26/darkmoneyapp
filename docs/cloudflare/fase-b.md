@@ -14,6 +14,10 @@ La integración local de [móvil](../../services/queries/lab-accounts.ts) y web 
 
 Las versiones anteriores continúan en PostgreSQL. Este sigue siendo el único escritor tanto en clientes actuales como antiguos, incluidas reservas, outbox, tareas y webhooks. No hay escrituras paralelas. El ensayo de corte de B3 usa almacenes efímeros separados. En B1 se mantiene explícitamente en Supabase el resto de la [matriz por módulo](inventario.md), incluidos saldos, búsqueda y filtros, informes, exportaciones, tipos de cambio, edición de movimientos, facturación y planes, permisos Pro, colaboradores, invitaciones, archivos y enlaces profundos. La paginación de réplica solo afecta a la consulta de cuentas. Para desactivar el selector basta retirar las variables de espacios y reconstruir el entorno de desarrollo.
 
+## Archivos
+
+[R2 con Miniflare](../../experiments/cloudflare/phase-b/assets.test.mjs) mantiene dos depósitos locales distintos. Un recibo requiere membresía y permiso de escritura al subir o borrar. Cada lectura comprueba destinatario, versión y caducidad del permiso de 60 segundos. El avatar se lee públicamente y solo el titular con Pro lo sube. Los roles vienen de D1 y el plan de un directorio de prueba del servidor. Verificados bytes, tipo MIME, tamaño máximo local de 1 MiB, aislamiento, revocación, borrado y recuperación con versión nueva. Se usaron bytes ficticios y un permiso opaco en memoria. Quedan fuera la validación del formato completo de imagen o PDF, los enlaces públicos reales, CDN y la comparación con el servicio remoto.
+
 ## Diagnóstico de capacidad
 
 La consulta de solo lectura de estadísticas técnicas a las 13:16:53 UTC del 30-12-2026, antes de restringir el resto del ensayo a local, mostró 39.824.531 bytes de base, 224 MB configurados de shared_buffers, 5 conexiones de cliente observadas, límite configurado de 60 y cero bloqueos en espera en ese instante. En la ventana anterior de 24 horas hubo 23 mensajes de cancelación por tiempo de espera entre 109 eventos PostgreSQL, sin mensajes de falta de memoria ni de interbloqueo.

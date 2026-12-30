@@ -14,6 +14,8 @@ export async function local(files = ["access"], entry = 'import {api,member} fro
     manifest: { mainModule: "main.mjs", modules },
     env: {
       DB: { type: "d1", id: "synthetic-only" },
+      RECEIPTS: { type: "r2", name: "lab-private" },
+      AVATARS: { type: "r2", name: "lab-public" },
       LOCAL_IDENTITY: { type: "fetcher", async handler(req) {
         const header = req.headers.get("authorization");
         const uid = verify ? await verify(header) : sessions.get(header);
@@ -38,5 +40,6 @@ export async function local(files = ["access"], entry = 'import {api,member} fro
   }
   const addMember = (ws, uid, role = "member") =>
     db.prepare("INSERT INTO workspace_members VALUES(?,?,?)").bind(ws, uid, role).run();
-  return { login, addMember, db, close: () => mf.dispose() };
+  const bucket = binding => mf.getR2Bucket(binding);
+  return { login, addMember, db, bucket, close: () => mf.dispose() };
 }
