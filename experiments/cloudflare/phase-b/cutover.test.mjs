@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID,randomBytes } from "node:crypto";
+import { closeSync,openSync,readFileSync,unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openJournal } from "./journal.mjs";
 import { createRequire } from "node:module";
 import "tsx/cjs";
 import test from "node:test";
@@ -22,7 +26,13 @@ test("drain the writer, reopen with an offline phone, then reconcile once back t
   t.after(pg.close);
   const d = await server();
   t.after(d.close);
-  const flow = rehearsal(pg,d,owner), tx = flow.transport;
+  const key = randomBytes(32);
+  const path = join(tmpdir(),"dm-cutover-"+randomUUID()+".sqlite");
+  closeSync(openSync(path,"wx",0o600));
+  assert.throws(() => openJournal(path,key,owner),/journal state/);
+  let journal = openJournal(path,key,owner,{ initialize:true });
+  t.after(() => { journal.close(); unlinkSync(path); });
+  let flow = rehearsal(pg,d,owner,journal), tx = flow.transport;
   const db = createTestDriver();
   t.after(() => db.close());
   const engine = new SyncEngine({ db,transport:tx });
@@ -40,6 +50,8 @@ test("drain the writer, reopen with an offline phone, then reconcile once back t
   const cutMs = performance.now()-start;
   assert.equal(flow.writer(),"d1");
   assert.equal((await tx.pushBatch([pending]))[0].replayed,true);
+  const altered = op => ({ ...op,fields:{ ...op.fields,source_amount:900 } });
+  await assert.rejects(tx.pushBatch([altered(pending)]),/receipt mismatch/);
   assert.equal((await engine.syncNow(1)).applied,1);
   assert.equal(await countOutbox(db),0);
   const [x,y] = await tx.reserveIds(1,"movements",2);
@@ -59,12 +71,25 @@ test("drain the writer, reopen with an offline phone, then reconcile once back t
   await files.delete("1/1");
   const final = await snapshot(d);
   assert.deepEqual(balances(final),[[1,1,"PEN",9125n],[2,2,"USD",-2250n]]);
+  // Discard the coordinator and its memory. Reconnect to the same stores with a separately retained key.
+  journal.close();
+  assert.equal(readFileSync(path).includes(Buffer.from(owner)),false);
+  const foreign = openJournal(path,key,randomUUID());
+  try { assert.throws(() => foreign.read(),/journal mismatch/); } finally { foreign.close(); }
+  const wrong = openJournal(path,randomBytes(32),owner);
+  try { assert.throws(() => rehearsal(pg,d,owner,wrong)); } finally { wrong.close(); }
+  journal = openJournal(path,key,owner);
+  flow = rehearsal(pg,d,owner,journal);
+  tx = flow.transport;
+  assert.equal(flow.writer(),"closed");
+  await assert.rejects(tx.pushBatch([op]),/frozen/);
   const back = performance.now();
   const first = await flow.rollback();
   const rollbackMs = performance.now()-back;
   assert.deepEqual(first,{ confirmed:5,groups:4 });
   assert.equal(flow.writer(),"postgres");
   assert.ok((await tx.pushBatch(payment)).every(r => r.replayed));
+  await assert.rejects(tx.pushBatch([altered(op)]),/receipt mismatch/);
   assert.deepEqual(await flow.rollback(),first);
   const restored = await extract(pg);
   assert.deepEqual(restored.files,final.files);

@@ -1,14 +1,20 @@
-import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
 import { signature } from "../write.mjs";
-import { protect, recover, balances, extract, snapshot, loadReplica } from "./transfer.mjs";
+import { balances, extract, snapshot, loadReplica } from "./transfer.mjs";
 
 // A single lab coordinator, two transports. Never used as a distributed lock.
-export function rehearsal(pg,d,owner) {
-  let destination = "postgres";
-  const key = randomBytes(32), attempts = [], inFlight = new Set();
+export function rehearsal(pg,d,owner,journal) {
+  const history = journal.read();
+  // A restarted coordinator cannot resume writes automatically.
+  let destination = history.length ? "closed" : "postgres";
+  const inFlight = new Set();
+  const known = new Map();
+  for (const { kind,data } of history) {
+    if (kind === "cut") continue;
+    for (const [id,digest] of data.signatures) known.set(id,digest);
+  }
   const first = pg.transportFor(owner), second = d.transportFor(owner);
-  let point;
+  let point = history.find(entry => entry.kind === "cut")?.data;
   async function freeze() {
     destination = "closed";
     await Promise.all([...inFlight]);
@@ -25,35 +31,45 @@ export function rehearsal(pg,d,owner) {
     async pushBatch(batch) {
       if (!batch.length || batch.some(op => op.workspace_id !== 1)) throw Error("outside pilot");
       return send(async target => {
-        if (target === "postgres") return first.pushBatch(batch);
         const ids = batch.map(op => op.op_id);
+        if (new Set(ids).size !== ids.length) throw Error("duplicate op_id");
+        const signatures = await Promise.all(batch.map(async op => [op.op_id,await signature(op)]));
         const old = (await pg.admin.query("SELECT op_id,result FROM sync_applied_ops WHERE user_id=$1 AND workspace_id=1 AND op_id=ANY($2::uuid[])",
           [owner,ids])).rows;
+        for (const [id,digest] of signatures) {
+          if (known.has(id) && known.get(id) !== digest) throw Error("receipt mismatch");
+        }
         if (old.length) {
           if (old.length !== ids.length) throw Error("mixed receipt epochs");
+          if (ids.some(id => !known.has(id))) throw Error("unverified receipt");
           return ids.map(id => ({ ...old.find(row => row.op_id === id).result, replayed:true }));
         }
-        attempts.push(protect(batch,key));
-        return second.pushBatch(batch);
+        journal.append(target,{ signatures,batch });
+        for (const [id,digest] of signatures) known.set(id,digest);
+        return target === "postgres" ? first.pushBatch(batch) : second.pushBatch(batch);
       });
     },
   };
   async function switchToD1() {
+    if (destination !== "postgres" || point) throw Error("cut not available");
     await freeze();
     point = await extract(pg);
     await loadReplica(d,point);
     if (!same(await extract(pg),point)) throw Error("source changed during copy");
+    journal.append("cut",point);
     destination = "d1";
   }
   async function rollback() {
     await freeze();
+    if (!point) throw Error("missing cut");
     const state = await snapshot(d);
     const receipts = (await d.db.prepare("SELECT op_id,user_id,workspace_id,signature FROM sync_applied_ops").all()).results;
     if (receipts.some(r => r.user_id !== owner || r.workspace_id !== 1)) throw Error("untracked writer");
     const remaining = new Map(receipts.map(r => [r.op_id,r.signature]));
     const pending = [];
-    for (const entry of attempts) {
-      const ops = recover(entry,key);
+    for (const entry of journal.read()) {
+      if (entry.kind !== "d1") continue;
+      const ops = entry.data.batch;
       const confirmed = [];
       for (const op of ops) if (remaining.get(op.op_id) === await signature(op)) confirmed.push(op);
       if (!confirmed.length) continue;
