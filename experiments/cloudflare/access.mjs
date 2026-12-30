@@ -64,7 +64,8 @@ export function api(sync, accountsOnly = false) {
       check(size > 0 && size <= 524288, 413);
       const body = await req.json().catch(() => null);
       check(object(body) && id(body.ws));
-      const path = new URL(req.url).pathname.slice(1);
+      const route = new URL(req.url).pathname.slice(1);
+      const path = accountsOnly && route === "functions/v1/pull_changes" ? "pull_changes" : route;
       if (accountsOnly) check(path === "pull_changes",403);
       const totals = { queries: 0, read: 0, written: 0 };
       const count = result => {

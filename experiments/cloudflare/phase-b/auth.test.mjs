@@ -5,14 +5,20 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { server } from "../server.mjs";
 import { authLab } from "./auth-lab.mjs";
 import { quota } from "./limits.mjs";
+import { createClient } from "@supabase/supabase-js";
+import { selectLabAccounts as mobile } from "../../../services/queries/lab-accounts.ts";
+import { selectLabAccounts as web } from "../../../../DarkMoney-cloudflare-b/src/services/queries/lab-accounts.ts";
 
 test("GoTrue, local mailbox, token refresh, session revocation and account removal", async t => {
-  const { api, admin, verify, link, fetch } = await authLab(t);
+  const { api, admin, verify, link, fetch, accounts } = await authLab(t);
   const budget = quota(verify);
-  const d = await server({ verify: budget.authorize });
+  const d = await server({ verify: budget.authorize, accountsOnly:true });
   t.after(d.close);
+  assert.equal(new URL(d.origin).hostname,"127.0.0.1");
+  await d.db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<501)
+    INSERT INTO accounts(workspace_id,name,opening_balance) SELECT 1,'fixture','2.30' FROM seq`).run();
   const read = async token => {
-    const response = await d.login(token).send("summary",{ ws:1, role:"owner",uid:randomUUID() });
+    const response = await d.login(token).send("pull_changes",{ ws:1, tables:["accounts"],limit:1,role:"owner",uid:randomUUID() });
     await response.text();
     return response.status;
   };
@@ -39,7 +45,22 @@ test("GoTrue, local mailbox, token refresh, session revocation and account remov
   const next = await refresh(session.refresh_token);
   assert.equal(next.user.id, signup.id);
   assert.equal(await read(next.access_token),200);
+  // The HTTP client targets the ephemeral listener, never the developer's local Supabase instance.
+  const client = createClient(d.origin,"local",{ accessToken:async () => next.access_token });
+  const readPage = async body => {
+    const { data,error } = await client.functions.invoke("pull_changes",{ body });
+    if (error) throw Error("local HTTP " + error.context?.status);
+    return data;
+  };
+  const config = { development:true,url:"http://127.0.0.1:54321",spaces:"1" };
+  for (const select of [mobile,web]) {
+    const result = await select(config,1,accounts,readPage);
+    assert.deepEqual(result,accounts.map(row => ({ ...row,opening_balance:"2.30" })));
+  }
+  await assert.rejects(readPage({ws:2,tables:["accounts"],limit:1}),/403/);
   await call("/logout?scope=local",undefined,next.access_token,"POST",204);
+  await assert.rejects(mobile(config,1,accounts,readPage),/401/);
+  await assert.rejects(web(config,1,accounts,readPage),/401/);
   assert.equal(await read(next.access_token),401);
   await assert.rejects(refresh(next.refresh_token), e => e.actual === 400);
   await sleep(1100);

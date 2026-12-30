@@ -101,5 +101,10 @@ export async function authLab(t) {
       return r.ok && (await r.json()).id === payload.sub ? payload.sub : null;
     } catch { return null; }
   };
-  return { api, admin, verify, link, fetch };
+  // Run this control on the same disposable PostgreSQL 16 as Auth, outside the auth schema.
+  const accounts = JSON.parse(sql(`SELECT json_agg(q) FROM (
+    SELECT i AS id, 1 AS workspace_id, 'fixture' AS name, 2.30::numeric(18,2) AS opening_balance
+    FROM generate_series(1,501) i ORDER BY i DESC
+  ) q`));
+  return { api, admin, verify, link, fetch, accounts };
 }

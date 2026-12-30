@@ -41,5 +41,5 @@ export async function local(files = ["access"], entry = 'import {api,member} fro
   const addMember = (ws, uid, role = "member") =>
     db.prepare("INSERT INTO workspace_members VALUES(?,?,?)").bind(ws, uid, role).run();
   const bucket = binding => mf.getR2Bucket(binding);
-  return { login, addMember, db, bucket, close: () => mf.dispose() };
+  return { login, addMember, db, bucket, origin: (await mf.ready).origin, close: () => mf.dispose() };
 }
