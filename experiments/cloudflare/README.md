@@ -11,7 +11,26 @@ La opción --web requiere el repositorio hermano DarkMoney con sus dependencias 
 
 El verificador ejecuta aislamiento de presupuesto, los 66 escenarios del motor con PostgreSQL, pruebas de catálogo y movimientos, 14 programas de cuentas, dashboard y paridad en resolución bundler, todas las pruebas de este laboratorio y, con --web, doce suites web. Para repetir solo el laboratorio usar `npm test --prefix experiments/cloudflare`. Para investigar un caso usar `node --test experiments/cloudflare/write.test.mjs` desde la raíz. La instalación limpia es necesaria una sola vez por cambio del lockfile.
 
-## Mapa
+## Repetir la fase B
+
+Se necesita Docker local con contenedores Linux y la rama web `codex/cloudflare-fase-b` en el directorio hermano `DarkMoney-cloudflare-b`. Si ya existe esa copia no se vuelve a crear. Para prepararla en un equipo que tenga los commits web locales, desde DarkMoneyApp se puede ejecutar
+
+```sh
+git -C ../DarkMoney worktree add --detach ../DarkMoney-cloudflare-b 99d3d21
+npm ci --prefix ../DarkMoney-cloudflare-b
+```
+
+La primera ejecución puede descargar las imágenes `postgres:16-alpine`, `supabase/gotrue:v2.200.0`, `axllent/mailpit:v1.27.8` y `curlimages/curl:8.16.0`. Para probar sin conexión, tener esas imágenes y las dependencias instaladas de antemano. Usar un contexto Docker local. El entorno de Auth crea una red interna temporal, sin puertos publicados. El Worker y el control de rendimiento solo escuchan en 127.0.0.1 y usan puertos efímeros. No se necesita cuenta de Cloudflare, Supabase remoto ni archivo .env.
+
+```sh
+npm run test:b --prefix experiments/cloudflare
+# Para medir de nuevo solo la variante HTTP con los demás procesos de prueba detenidos
+node --test --test-name-pattern="paired HTTP" experiments/cloudflare/phase-b/performance.test.mjs
+```
+
+El comando B ejecuta los archivos en serie. Informa de fallos de integridad y de las latencias observadas. Que terminen las pruebas funcionales no implica que se cumpla la mejora del 30 %. Para comprobar el criterio ver el [informe B](../../docs/cloudflare/fase-b.md), la [medición](../../docs/cloudflare/medicion-b.md) y el [ensayo de retorno](../../docs/cloudflare/retorno-b.md).
+
+## Mapa de la fase A
 
 - pull.test.mjs y worker.mjs mantienen el primer piloto limitado como control. El Worker ampliado se compone en server.mjs con access, read y write. El simulador de local.mjs enlaza únicamente 127.0.0.1 y no configura persistencia ni un destino de despliegue.
 - schema.mjs y columns.mjs generan el esquema SQLite de pruebas. values.mjs conserva escala y microsegundos. read.test.mjs prueba descarga y reanudación. write.test.mjs cubre reenvío, carreras, restricciones y fallos transaccionales.
@@ -19,4 +38,4 @@ El verificador ejecuta aislamiento de presupuesto, los 66 escenarios del motor c
 - access.test.mjs prueba permisos y sobres de claves. finance.test.mjs compara con PostgreSQL y Shared. workload.test.mjs mide el lector de catálogos. timing.test.mjs mide la cola y el reintento. measure.test.mjs recoge conteos de D1, tiempos y bytes JSON. cost.test.mjs documenta las hipótesis de facturación.
 - [Informe y límites](../../docs/cloudflare/informe.md), [matriz](../../docs/cloudflare/inventario.md), [privacidad](../../docs/cloudflare/privacidad.md), [esquema](../../docs/cloudflare/datos.md) y [plan](../../docs/PLAN-CLOUDFLARE.md).
 
-Mantener fuera de producción. Las identidades son opacas y simuladas, las bases efímeras, las respuestas privadas y las métricas locales. La app y la web conservan su conexión actual. No hay configuración de Wrangler, claves de cuenta, migraciones remotas ni acceso a archivos de usuarios.
+Mantener fuera de producción. Las identidades de A son simuladas. B también comprueba sesiones reales de un GoTrue efímero con usuarios ficticios. Las bases son efímeras, las respuestas privadas y las métricas locales. La app y la web conservan su conexión actual por defecto. No hay configuración de Wrangler, claves de cuenta, migraciones remotas ni acceso a archivos de usuarios.

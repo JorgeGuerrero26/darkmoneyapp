@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import "tsx/cjs";
 import { createTestServer } from "../../../lib/offline/__tests__/helpers/pglite-server.ts";
 import { server } from "../server.mjs";
+import { pgListener, httpTransport } from "./http-control.mjs";
 
 const require = createRequire(import.meta.url);
 const { createTestDriver } = require("../../../lib/offline/__tests__/helpers/node-sqlite-driver.ts");
@@ -14,12 +15,18 @@ const { SyncEngine } = require("../../../lib/offline/sync-engine.ts");
 const { countOutbox } = require("../../../lib/offline/outbox.ts");
 
 const N = 100;
-test("paired local sample on the same offline engine, without mobile network or native render", async t => {
+test("paired local sample on the same offline engine, without mobile network or native render", t => measure(t,false));
+test("paired HTTP sample with identical loopback transport and synthetic authorization", t => measure(t,true));
+
+async function measure(t,http) {
   const pg = await createTestServer();
   t.after(pg.close);
-  const d = await server();
-  t.after(d.close);
   const userId = randomUUID();
+  const authorization = "Bearer " + randomUUID();
+  const d = await server(http ? { verify: h => h === authorization ? userId : null } : {});
+  t.after(d.close);
+  const pgMetrics = [];
+  const localPG = http && await pgListener(t,pg.transportFor(userId),authorization);
   const stamp = "2024-02-29T12:00:00.000000Z";
   const seed = "INSERT INTO accounts(workspace_id,name,opening_balance) VALUES(1,'fixture',1000)";
   const rows = `INSERT INTO movements(workspace_id,movement_type,occurred_at,source_account_id,source_amount,description)
@@ -30,14 +37,16 @@ test("paired local sample on the same offline engine, without mobile network or 
   const clients = [];
   for (const [backend, lab] of [["PG",pg],["D1",d]]) {
     await lab.addMember(1,userId);
-    const transport = lab.transportFor(userId);
+    const transport = http
+      ? httpTransport(lab === pg ? localPG : d.origin,authorization,lab === pg ? pgMetrics : d.metrics)
+      : lab.transportFor(userId);
     const db = createTestDriver();
     const engine = new SyncEngine({db,transport});
     assert.equal((await engine.syncNow(1)).error,null);
     t.after(() => db.close());
     clients.push({backend,db,transport,engine,measurements:{},retries:0,errors:0});
   }
-  d.metrics.length = 0;
+  d.metrics.length = pgMetrics.length = 0;
   for (let i=0; i<N; i++) {
     for (const client of i % 2 ? [...clients].reverse() : clients) {
       const { transport, engine, db, measurements } = client;
@@ -76,7 +85,13 @@ test("paired local sample on the same offline engine, without mobile network or 
     t.diagnostic(JSON.stringify(summary));
     assert.equal(client.errors+client.retries,0);
   }
-  const totals = { requests:d.metrics.length };
-  for (const key of ["queries","read","written","sent","received"]) totals[key] = d.metrics.reduce((sum,m) => sum+m[key],0);
-  t.diagnostic(JSON.stringify(totals));
-});
+  function report(backend,metrics,keys) {
+    const totals = { backend,requests:metrics.length,paths:{} };
+    for (const item of metrics) totals.paths[item.path] = (totals.paths[item.path] ?? 0) + 1;
+    for (const key of keys) totals[key] = metrics.reduce((sum,m) => sum+m[key],0);
+    t.diagnostic(JSON.stringify(totals));
+    return totals.paths;
+  }
+  const paths = report("D1",d.metrics,["queries","read","written","sent","received"]);
+  if (http) assert.deepEqual(report("PG",pgMetrics,["sent","received"]),paths);
+}

@@ -16,6 +16,24 @@
 
 PGlite comunica directamente dentro del proceso y D1 atraviesa HTTP local. El tiempo de dibujo, cambio de red, CPU facturada y reanudación nativa no se deducen de estos resultados. Repetir en ambos servicios con la misma región, conexión, binario y carga al autorizar pruebas remotas. No usar esta prueba para aprobar producción.
 
+## Segundo control con HTTP en ambos motores
+
+Para reducir el efecto de comparar PG dentro del proceso con D1 por HTTP, se repitieron las 100 vueltas usando [el mismo transporte HTTP](../../experiments/cloudflare/phase-b/http-control.mjs) con fetch, credencial ficticia, puertos efímeros de 127.0.0.1 y la misma secuencia de trabajo. Los dos adaptadores ejecutan sus propias reglas. El servidor de PostgreSQL sigue siendo PGlite con un manejador HTTP de prueba. No se midieron PostgREST, una red externa ni la autenticación real. Datos de la ejecución en serie de test:b. Mediana y p95 en ms.
+
+|Flujo|PostgreSQL|D1|
+|---|---:|---:|
+|Primera sincronización|96,564 / 164,494|154,183 / 217,473|
+|Sincronización en caliente|9,217 / 17,428|12,869 / 19,092|
+|Panel, cálculo local|0,160 / 0,361|0,175 / 0,281|
+|Movimientos, primera página|0,267 / 0,574|0,279 / 0,500|
+|Alta en SQLite con cola|0,237 / 0,571|0,265 / 0,443|
+|Confirmación y sincronización|13,016 / 25,311|21,731 / 34,558|
+|Reanudar sobre la misma SQLite|9,059 / 17,930|12,425 / 19,577|
+
+Ambos completaron el ensayo sin errores ni reintentos, con el mismo saldo y sin operaciones pendientes. El p95 de D1 fue un 32,2 % mayor en la primera sincronización y un 36,5 % mayor en confirmación. Los límites para cumplir la reducción del 30 % habrían sido 115,146 y 17,718 ms, respectivamente. Los tiempos locales inferiores a 1 ms varían entre pasadas. La repetición del control original dentro de esta misma ejecución dio 0,354 y 0,510 ms de p95 para el alta local y 24,640 y 29,605 ms para confirmar, primero PostgreSQL y luego D1. No se puede garantizar la ausencia de regresiones en el dispositivo.
+
+Se comprobaron las mismas 2.400 solicitudes por motor. Se reparten en 1.400 reservas de identificadores, 400 descargas de cambios, 400 consultas de ocurrencias, 100 comprobaciones de IDs y 100 envíos. Los cuerpos sumaron 631.761 bytes enviados y 11.112.438 recibidos para PG. D1 repitió los volúmenes y contadores de la primera prueba. Las reservas suponen el 58,3 % de solicitudes aquí porque cada vuelta incluye una base SQLite nueva. No extrapolar ese porcentaje a una sesión habitual. Antes de modificar la app, ensayar una sola reserva de varios bloques por espacio y comprobar ausencia de colisiones al reintentar desde dos dispositivos.
+
 ## Entrega y reversión
 
 - DarkMoneyApp 1.3.0, compilación de JavaScript con Expo export para iOS y Android en 9b5586e0, rutas .tmp/b-ios y .tmp/b-android. Se omitieron dotenv y credenciales. Pasaron las cinco comprobaciones de test:ota y Jest, 263 suites y 2.009 pruebas. El lint mantiene 34 errores de import/first y 420 avisos. No se tocaron pestañas, gestos ni listas.
