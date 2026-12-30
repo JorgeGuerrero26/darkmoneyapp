@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { Miniflare } from "miniflare";
 
-export async function local(files = ["access"], entry = 'import {api,member} from "./access.mjs"; export default api(async ctx => ({ role: await member(ctx,true) }));') {
+export async function local(files = ["access"], entry = 'import {api,member} from "./access.mjs"; export default api(async ctx => ({ role: await member(ctx,true) }));', verify) {
   const sessions = new Map();
   const modules = { "main.mjs": { type: "esm", contents: entry } };
   for (const name of files) {
@@ -14,8 +14,9 @@ export async function local(files = ["access"], entry = 'import {api,member} fro
     manifest: { mainModule: "main.mjs", modules },
     env: {
       DB: { type: "d1", id: "synthetic-only" },
-      LOCAL_IDENTITY: { type: "fetcher", handler(req) {
-        const uid = sessions.get(req.headers.get("authorization"));
+      LOCAL_IDENTITY: { type: "fetcher", async handler(req) {
+        const header = req.headers.get("authorization");
+        const uid = verify ? await verify(header) : sessions.get(header);
         return uid ? Response.json({ uid }) : new Response(null, { status: 401 });
       } },
     },
@@ -27,8 +28,8 @@ export async function local(files = ["access"], entry = 'import {api,member} fro
     "CREATE TABLE files(workspace_id INTEGER,id INTEGER,content TEXT NOT NULL,PRIMARY KEY(workspace_id,id))",
   ].join(";\n"));
   function login(uid) {
-    const authorization = "Bearer " + randomUUID();
-    if (uid) sessions.set(authorization, uid);
+    const authorization = "Bearer " + (verify ? uid : randomUUID());
+    if (uid && !verify) sessions.set(authorization, uid);
     const send = (path, body) => mf.dispatchFetch("http://localhost/" + path, {
       method: "POST", headers: { "content-type": "application/json", ...uid && { authorization } },
       body: JSON.stringify(body),

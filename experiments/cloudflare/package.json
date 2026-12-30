@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "test": "cd ../.. && node --test --test-concurrency=2 experiments/cloudflare/*.test.mjs",
-    "verify": "node verify.mjs"
+    "verify": "node verify.mjs",
+    "test:b": "cd ../.. && node --test --test-concurrency=2 experiments/cloudflare/phase-b/*.test.mjs"
   },
   "devDependencies": {
     "fake-indexeddb": "6.2.9",
+    "jose": "6.3.1",
     "miniflare": "5.20261217.1",
     "tsx": "4.23.18"
   }

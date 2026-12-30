@@ -76,7 +76,9 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ### B1. Identidad, clientes y servicios
 
-- [ ] Preparar un entorno de pruebas aislado con datos sintéticos, secretos independientes y métricas sin datos personales. Definir límites de consumo y alertas. Confirmar el coste antes de activar recursos de pago.
+30-12-2026 · [Alcance, límites y comprobaciones de Auth](cloudflare/fase-b.md). Solo pruebas locales, sin despliegue.
+
+- [x] Preparar un entorno de pruebas aislado con datos sintéticos, secretos independientes y métricas sin datos personales. Definir límites de consumo y alertas. Confirmar el coste antes de activar recursos de pago.
 - [ ] Evaluar mantener Supabase Auth inicialmente. Probar registro, correo y contraseña, Google, recuperación, renovación, expiración, cierre de sesión, revocación y eliminación de cuenta. Preservar IDs y planificar qué ocurre con las sesiones ya instaladas.
 - [ ] Integrar móvil y web mediante un selector de backend por entorno y espacio. Definir cómo convivirán versiones antiguas y nuevas. Mantener un único destino de escritura por espacio.
 - [ ] Migrar o conservar explícitamente las consultas de cada módulo, incluyendo filtros, paginación, búsquedas, informes, exportaciones, colaboradores, invitaciones, permisos Pro y enlaces profundos.
@@ -85,6 +87,8 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 - [ ] Ensayar pagos, planes y facturación de Paddle y Mercado Pago en pruebas. Validar origen, reenvíos y eventos fuera de orden. Prevenir cobros, avisos y tareas duplicados durante el cambio.
 
 ### B2. Rendimiento y comprobación en dispositivos
+
+30-12-2026 · [Diagnóstico parcial y umbrales acordados](cloudflare/fase-b.md). Las pruebas físicas se registran por separado.
 
 - [ ] Correlacionar el panel de memoria y swap de Supabase con CPU, disco, conexiones, bloqueos y cancelaciones. Distinguir memoria de caché, tamaño de base y memoria disponible. Si falta acceso a una métrica, anotarlo.
 - [ ] Comparar la misma versión optimizada contra ambos servicios con los mismos datos, dispositivo, red, región y carga. Separar arranque en frío y en caliente, panel principal, movimientos, guardado local, confirmación remota y regreso del segundo plano.

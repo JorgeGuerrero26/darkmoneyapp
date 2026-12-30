@@ -1,14 +1,14 @@
 import { local } from "./local.mjs";
 import { migrate } from "./schema.mjs";
 
-export async function server({ legacyFixture = false } = {}) {
+export async function server({ legacyFixture = false, verify } = {}) {
   const env = await local(["access", "columns", "values", "read", "schema", "write"], `
     import { api } from "./access.mjs";
     import { read } from "./read.mjs";
     import { write } from "./write.mjs";
     export default api((ctx,path,body) => ["reserve_ids","push_batch"].includes(path)
       ? write(ctx,path,body) : read(ctx,path,body));
-  `);
+  `, verify);
   try { await migrate(env.db, legacyFixture); }
   catch (error) { await env.close(); throw error; }
   const metrics = [];
