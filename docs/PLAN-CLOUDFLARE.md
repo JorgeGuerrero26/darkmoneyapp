@@ -65,10 +65,12 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ### A5. Cierre del primer objetivo
 
-- [ ] Ejecutar los escenarios aplicables de la suite offline con ambos adaptadores. Incluir las pruebas nuevas en un comando repetible. Registrar qué cubren las pruebas y las diferencias de contrato pendientes.
-- [ ] Medir lecturas y escrituras por operación, consultas simultáneas, volumen transferido y coste de sincronizar sin novedades. Identificar consultas que recorren todo el historial.
-- [ ] Estimar el coste mensual para uso actual, doble y diez veces mayor. Sumar [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [D1](https://developers.cloudflare.com/d1/platform/pricing/), archivos, operaciones, tareas, registros, respaldos y cualquier servicio que permanezca en Supabase. Separar correo, IA, pagos e impuestos. Tratar US$5 como objetivo y precio mínimo de Workers Paid, con posibles cargos por consumo.
-- [ ] Entregar una tabla con diferencias, pruebas, estimaciones, fallos reproducibles y decisión entre seguir con Supabase optimizado, probar una solución híbrida o ampliar el piloto de Cloudflare. Una comparación local por sí sola deja abierta la decisión de producción.
+29-12-2026 · [Informe de pruebas, diferencias, costes y decisión para B](cloudflare/informe.md). Verificación completa con web correcta en 7280a4a1.
+
+- [x] Ejecutar los escenarios aplicables de la suite offline con ambos adaptadores. Incluir las pruebas nuevas en un comando repetible. Registrar qué cubren las pruebas y las diferencias de contrato pendientes.
+- [x] Medir lecturas y escrituras por operación, consultas simultáneas, volumen transferido y coste de sincronizar sin novedades. Identificar consultas que recorren todo el historial.
+- [x] Estimar el coste mensual para uso actual, doble y diez veces mayor. Sumar [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [D1](https://developers.cloudflare.com/d1/platform/pricing/), archivos, operaciones, tareas, registros, respaldos y cualquier servicio que permanezca en Supabase. Separar correo, IA, pagos e impuestos. Tratar US$5 como objetivo y precio mínimo de Workers Paid, con posibles cargos por consumo.
+- [x] Entregar una tabla con diferencias, pruebas, estimaciones, fallos reproducibles y decisión entre seguir con Supabase optimizado, probar una solución híbrida o ampliar el piloto de Cloudflare. Una comparación local por sí sola deja abierta la decisión de producción.
 
 ## B · Integración y validación antes de migrar
 
