@@ -50,7 +50,7 @@ function decode({ result }, replayed) {
   if (replayed) r.replayed = true;
   return r;
 }
-async function signature(op) {
+export async function signature(op) {
   const sort = (_, v) => object(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v;
   const input = new TextEncoder().encode(JSON.stringify(op, sort));
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", input))).join(".");

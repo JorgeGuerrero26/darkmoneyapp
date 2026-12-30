@@ -99,10 +99,12 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ### B3. Ensayo de migración y recuperación
 
-- [ ] Ensayar exportación, transformación, carga y repetición con datos ficticios. Verificar recuentos por espacio y tabla, relaciones, identificadores, fechas, archivos, permisos y saldos exactos. Medir duración y espacio necesario.
-- [ ] Preparar copias cifradas de datos, objetos y configuración. Probar restauración en un destino aislado y documentar tiempo de recuperación y pérdida máxima tolerable. Revisar [restauración de D1](https://developers.cloudflare.com/d1/reference/time-travel/).
-- [ ] Ensayar el cambio con escrituras concurrentes y teléfonos desconectados. Definir punto de corte, tratamiento de reservas de ID, confirmaciones, últimos cambios y operaciones que llegan tarde.
-- [ ] Ensayar el regreso a Supabase **después** de escribir en D1. Reaplicar una sola vez las operaciones nuevas, reconciliar archivos y verificar todos los saldos antes de reabrir escrituras.
+30-12-2026 · [Ensayo sintético, resultados, ventana y límites de recuperación](cloudflare/retorno-b.md).
+
+- [x] Ensayar exportación, transformación, carga y repetición con datos ficticios. Verificar recuentos por espacio y tabla, relaciones, identificadores, fechas, archivos, permisos y saldos exactos. Medir duración y espacio necesario.
+- [x] Preparar copias cifradas de datos, objetos y configuración. Probar restauración en un destino aislado y documentar tiempo de recuperación y pérdida máxima tolerable. Revisar [restauración de D1](https://developers.cloudflare.com/d1/reference/time-travel/).
+- [x] Ensayar el cambio con escrituras concurrentes y teléfonos desconectados. Definir punto de corte, tratamiento de reservas de ID, confirmaciones, últimos cambios y operaciones que llegan tarde.
+- [x] Ensayar el regreso a Supabase **después** de escribir en D1. Reaplicar una sola vez las operaciones nuevas, reconciliar archivos y verificar todos los saldos antes de reabrir escrituras.
 - [ ] Presentar coste y rendimiento medidos, diferencias funcionales, riesgos, ventana de cambio y responsables de reversión. Aplazar el cambio ante accesos indebidos, diferencias financieras, pérdidas, duplicados, restauración fallida o costes fuera del presupuesto acordado.
 
 ## C · Cambio de producción con autorización expresa
