@@ -1,9 +1,37 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { REQUIRED_OTA_FONTS, REQUIRED_OTA_SOURCES, validateOtaExport } from "../lib/validate-ota-export.mjs";
+
+test("Metro separates the eight offline RPC combinations and returns to the original cache", () => {
+  const require = createRequire(import.meta.url);
+  const filename = require.resolve("../../metro.config.js");
+  const flags = [
+    "EXPO_PUBLIC_OFFLINE_PULL_DELTA",
+    "EXPO_PUBLIC_OFFLINE_SUBSCRIPTION_VERSIONS",
+    "EXPO_PUBLIC_OFFLINE_MOVEMENT_VERSIONS",
+  ];
+  const original = flags.map(key => process.env[key]);
+  function version(bits) {
+    flags.forEach((key,i) => { process.env[key] = String((bits >> i) & 1); });
+    delete require.cache[filename];
+    return require(filename).cacheVersion;
+  }
+  try {
+    const versions = Array.from({length:8},(_,n)=>version(n));
+    assert.equal(new Set(versions).size,8);
+    assert.equal(version(0),versions[0]);
+  } finally {
+    delete require.cache[filename];
+    flags.forEach((key,i) => {
+      if (original[i] === undefined) delete process.env[key];
+      else process.env[key] = original[i];
+    });
+  }
+});
 
 function fixture(t, alter = () => {}) {
   const root = mkdtempSync(join(tmpdir(), "darkmoney-ota-"));
