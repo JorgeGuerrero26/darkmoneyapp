@@ -62,7 +62,21 @@ test("planes de historial y divisiones con dos espacios, RLS y saldo exacto", as
   const reference = await Promise.all([results(history),results(split)]);
   assert.equal(reference[0].length,500);
   assert.equal(reference[1].length,4);
+  async function sample(query) {
+    if (!process.argv.includes("--sample")) return;
+    const ms = [];
+    await results(query);
+    for (let i=0;i<100;i++) {
+      const start = performance.now();
+      const page = await results(query);
+      ms.push(performance.now()-start);
+      assert.deepEqual(page,reference[0]);
+    }
+    ms.sort((a,b) => a-b);
+    t.diagnostic(JSON.stringify({n:ms.length,median:(ms[49]+ms[50])/2,p95:ms[94]}));
+  }
   const before = [await measure(history),await measure(split)];
+  await sample(history);
   await db.exec("reset role");
   await db.exec(indexes);
   await db.exec(indexes);
@@ -73,6 +87,7 @@ test("planes de historial y divisiones con dos espacios, RLS y saldo exacto", as
     (occurred_at<${timestamp} or (occurred_at=${timestamp} and id<${previous.id}))
     order by occurred_at`).replace("offset 4500","");
   const after = [await measure(cursor),await measure(split)];
+  await sample(cursor);
   t.diagnostic(JSON.stringify({before,after}));
   assert.deepEqual(await balance(),initial);
   assert.deepEqual([await results(cursor),await results(split)],reference);
