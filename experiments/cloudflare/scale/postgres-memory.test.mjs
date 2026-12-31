@@ -154,6 +154,7 @@ test("PostgreSQL 16 with 500 MiB, versioned subscription history",async t => {
   const {id,sql} = await preparePostgres(t);
   sql(await migration("20261231160000_pull_changes_delta.sql"));
   sql(await migration("20261231164600_subscription_history_versions.sql"));
+  sql(await migration("20261231165400_subscription_history_cursor.sql"));
   sql(`INSERT INTO subscriptions(workspace_id) VALUES(1),(2);
     INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
       SELECT 1,'2024-01-01'::date+i,19.29 FROM generate_series(1,10000) i;
@@ -208,5 +209,18 @@ test("PostgreSQL 16 with 500 MiB, versioned subscription history",async t => {
     ) r;`));
   assert.deepEqual(results.map(r=>[r.versioned,r.n]),[[false,100],[true,100]]);
   assert.ok(results[1].bytes < results[0].bytes);
-  t.diagnostic(JSON.stringify({before,after:memory(id),results}));
+  const after = memory(id);
+  const initial = JSON.parse(sql(`${asUser}
+    SELECT public.pull_changes_with_history(1,jsonb_build_object('subscription_occurrences',
+      jsonb_build_object('since',now())),ARRAY[]::text[],1000,NULL) - 'subscription_history'
+      || jsonb_build_object('since',now())`));
+  assert.match(initial.history_token,/^[0-9a-f]{64}$/);
+  assert.ok(Number.isFinite(Date.parse(initial.since)));
+  sql("UPDATE public.subscription_occurrences SET expected_amount=19.36 WHERE id=1");
+  const edit = JSON.parse(sql(`${asUser}
+    SELECT public.pull_changes_with_history(1,jsonb_build_object('subscription_occurrences',
+      jsonb_build_object('since','${new Date(initial.since).toISOString()}'::timestamptz)),ARRAY[]::text[],1000,
+      '${initial.history_token}') #> '{subscription_history,rows}'`));
+  assert.deepEqual(edit.map(r=>[r.id,r.expected_amount]),[[1,"19.36"]]);
+  t.diagnostic(JSON.stringify({before,after,results}));
 });

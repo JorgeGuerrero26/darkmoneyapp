@@ -37,7 +37,10 @@ for (const [size,history] of [[10000,0],[50000,100],[100000,100],[100000,10000]]
     await pg.addMember(1,uid);
     await seed(pg,size);
     await pg.admin.exec(await migration("20261231160000_pull_changes_delta.sql"));
-    if (versioned) await pg.admin.exec(await migration("20261231164600_subscription_history_versions.sql"));
+    if (versioned) {
+      await pg.admin.exec(await migration("20261231164600_subscription_history_versions.sql"));
+      await pg.admin.exec(await migration("20261231165400_subscription_history_cursor.sql"));
+    }
     await pg.admin.exec(`
       INSERT INTO subscriptions(workspace_id) VALUES(1),(2);
       INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
@@ -139,6 +142,12 @@ for (const [size,history] of [[10000,0],[50000,100],[100000,100],[100000,10000]]
     assert.equal(await verify(pg,db,size+200),opening-200*123);
     if (versioned && history) {
       delta = true;
+      await pg.admin.exec("UPDATE subscription_occurrences SET expected_amount=19.36 WHERE id=1");
+      const edit = await engine.syncNow(1);
+      assert.equal(edit.error,null);
+      assert.equal(edit.pulledRows,1);
+      assert.equal((await db.get("select money_cents from subscription_occurrences where id=1")).money_cents,1936);
+      assert.equal(historyReply.history_unchanged,false);
       await pg.admin.exec("DELETE FROM subscription_occurrences WHERE id=1");
       assert.equal((await engine.syncNow(1)).error,null);
       assert.equal(historyReply.history_unchanged,false);

@@ -17,9 +17,11 @@ async function setup(t) {
     INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount,updated_at)
       VALUES(1,'2025-01-01',12.34,'2025-01-01'),(1,'2025-02-01',0.01,'2025-01-01'),
             (3,'2025-03-01',999.99,'2025-01-01');
+    UPDATE subscription_occurrences SET status='paid',paid_at='2025-01-01T13:00:00Z' WHERE id=1;
   `);
   await pg.admin.exec(await migration("20261231160000_pull_changes_delta.sql"));
   await pg.admin.exec(await migration("20261231164600_subscription_history_versions.sql"));
+  await pg.admin.exec(await migration("20261231165400_subscription_history_cursor.sql"));
   const read = (user,ws,cursors,tables,limit,token) => pg.asUser(user,async () => (await pg.db.query(
     "select public.pull_changes_with_history($1,$2::jsonb,$3::text[],$4,$5) r",
     [ws,JSON.stringify(cursors),tables,limit,token ?? null])).rows[0].r);
@@ -76,7 +78,7 @@ test("history versions follow visible parents, changes and permissions in the sa
   }
   await change("insert into subscription_occurrences(subscription_id,due_date,expected_amount) values(2,'2026-04-01',5),(2,'2026-04-02',6)",[1,2,4,5]);
   const updated = await change("update subscription_occurrences set expected_amount=9.99 where id=1",[1,2,4,5]);
-  assert.equal(updated.subscription_history.rows[0].expected_amount,"9.99");
+  assert.equal(updated.subscription_history.rows.find(row=>row.id===1).expected_amount,"9.99");
   const otherBefore = await query(null,other,2);
   await change("update subscription_occurrences set subscription_id=3 where id=1",[2,4,5]);
   assert.deepEqual((await query(otherBefore.history_token,other,2)).subscription_history.live_ids,[1,3]);
@@ -155,6 +157,18 @@ test("SQLite rechecks expired versions, repairs moved payments and refuses stale
   assert.deepEqual(a.pages.at(-1),{since:null,after_id:0});
   assert.deepEqual(await a.rows(1),original);
   await a.sync(1);
+  const checkDates = async () => (await pg.admin.query(
+    "select due_date::text,paid_at::text,created_at::text,updated_at::text from subscription_occurrences where id=1"
+  )).rows[0];
+  const before = await checkDates();
+  await pg.admin.exec("update subscription_occurrences set expected_amount=12.41 where id=1");
+  const after = await checkDates();
+  assert.notEqual(after.updated_at,before.updated_at);
+  assert.deepEqual(after,{...before,updated_at:after.updated_at});
+  await pg.admin.exec("update subscription_occurrences set expected_amount=expected_amount where id=1");
+  assert.deepEqual(await checkDates(),after);
+  await a.sync(1);
+  assert.deepEqual(await a.rows(1),[{id:1,money_cents:1241},original[1]]);
   await pg.admin.exec("update subscription_occurrences set expected_amount=45.06,updated_at=now() where id=1");
   await a.sync(1);
   assert.deepEqual(await a.rows(1),[{id:1,money_cents:4506},original[1]]);
