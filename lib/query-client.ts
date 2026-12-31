@@ -10,6 +10,7 @@ import { supabase } from "./supabase";
 import { isAuthLikeError } from "./auth-error";
 import { isBackendWarmingUp } from "./idempotency";
 import { errorLogMessage } from "./errors";
+import { privateQueryLog } from "./private-query-log";
 import { resolveNetworkTransport } from "./network-transport";
 import { runBounded } from "./bounded-concurrency";
 import { isOfflineFlagEnabled } from "./offline/flag";
@@ -267,14 +268,16 @@ export const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: (error, query) => {
       const message = errorLogMessage(error);
-      logWarn("query", message, { queryKey: query.queryKey });
+      const safe = privateQueryLog(query.queryKey, error);
+      logWarn("query", safe?.message ?? message, { queryKey: safe?.key ?? query.queryKey });
       if (isAuthLikeError(message)) void recoverSession();
     },
   }),
   mutationCache: new MutationCache({
     onError: (error, _vars, _ctx, mutation) => {
       const message = errorLogMessage(error);
-      logError("mutation", message, { mutationKey: mutation.options.mutationKey });
+      const safe = privateQueryLog(mutation.options.mutationKey, error);
+      logError("mutation", safe?.message ?? message, { mutationKey: safe?.key ?? mutation.options.mutationKey });
       if (isAuthLikeError(message)) void recoverSession();
     },
   }),

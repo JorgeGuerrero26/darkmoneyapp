@@ -207,12 +207,6 @@ export function AttachmentPicker({
           newAttachments.splice(index, 1);
         }
         onChange([...newAttachments]);
-        console.warn("[AttachmentPicker] upload failed", {
-          uri,
-          mimeType: asset.mimeType,
-          fileName: asset.fileName,
-          error: error instanceof Error ? error.message : String(error),
-        });
         showErrorToast("No se pudo subir el comprobante", error);
       }
     }
