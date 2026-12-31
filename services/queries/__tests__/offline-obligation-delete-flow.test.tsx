@@ -38,6 +38,11 @@ import { buildOfflineObligationSummary } from "../../../features/obligations/lib
 
 const WS = 1;
 
+afterEach(async () => {
+  await state.runtime?.configure({ enabled: false, userId: null, workspaceId: null });
+  state.runtime = null;
+});
+
 function fakeTransport(): SyncTransport {
   let nextId = 9800;
   return {
@@ -83,7 +88,7 @@ const obligationFields = (counterpartyId: number) => ({
 });
 
 async function runDelete(id: number) {
-  const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false, gcTime: Infinity } } });
   let mutation: ReturnType<typeof useDeleteObligationMutation> | null = null;
   function Probe() {
     mutation = useDeleteObligationMutation(WS);
@@ -100,6 +105,7 @@ async function runDelete(id: number) {
     }
   });
   act(() => tree.unmount());
+  queryClient.clear();
   return error as Error | null;
 }
 
@@ -140,7 +146,7 @@ describe("eliminar una obligación sin internet", () => {
 });
 
 async function runCreate(input: Parameters<ReturnType<typeof useCreateObligationMutation>["mutateAsync"]>[0]) {
-  const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false, gcTime: Infinity } } });
   let mutation: ReturnType<typeof useCreateObligationMutation> | null = null;
   function Probe() {
     mutation = useCreateObligationMutation(WS);
@@ -151,6 +157,7 @@ async function runCreate(input: Parameters<ReturnType<typeof useCreateObligation
   let result: CreatedObligation | null = null;
   await act(async () => { result = await mutation!.mutateAsync(input); });
   act(() => tree.unmount());
+  queryClient.clear();
   return result as unknown as CreatedObligation;
 }
 

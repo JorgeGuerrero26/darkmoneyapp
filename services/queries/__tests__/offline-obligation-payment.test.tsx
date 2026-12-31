@@ -87,7 +87,7 @@ describe("cobrar una deuda con el modo sin conexión", () => {
       counterparty_id: counterparty!.id, currency_code: "PEN", principal_amount: 50, start_date: "2026-10-01",
     });
 
-    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false, gcTime: Infinity } } });
     // El motor ya dejó en el cache el saldo exacto con el cobro incluido (100 + 20).
     queryClient.setQueryData(["workspace-snapshot", WS, "core"], {
       workspaces: [{ id: WS, baseCurrencyCode: "PEN" }],

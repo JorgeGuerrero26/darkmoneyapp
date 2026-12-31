@@ -33,6 +33,11 @@ import { localCreate } from "../offline-writes";
 import { fetchUncategorized, useAssignCategoryToMovementsMutation } from "../uncategorized-movements";
 const WS = 1;
 
+afterEach(async () => {
+  await state.runtime?.configure({ enabled: false, userId: null, workspaceId: null });
+  state.runtime = null;
+});
+
 function fakeTransport(): SyncTransport {
   let nextId = 9500;
   return {
@@ -83,7 +88,7 @@ describe("Categorizar movimientos sin internet", () => {
 
     expect((await fetchUncategorized(WS)).map((row) => row.id).sort()).toEqual([first!.id, second!.id].sort());
 
-    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false, gcTime: Infinity } } });
     let mutation: ReturnType<typeof useAssignCategoryToMovementsMutation> | null = null;
     function Probe() {
       mutation = useAssignCategoryToMovementsMutation(WS);
@@ -93,6 +98,7 @@ describe("Categorizar movimientos sin internet", () => {
     act(() => { tree = create(<QueryClientProvider client={queryClient}><Probe /></QueryClientProvider>); });
     await act(async () => { await mutation!.mutateAsync({ ids: [first!.id, second!.id], categoryId: category!.id }); });
     act(() => tree.unmount());
+    queryClient.clear();
 
     expect(mockServerCalls).toEqual([]);
     expect(await fetchUncategorized(WS)).toEqual([]);
