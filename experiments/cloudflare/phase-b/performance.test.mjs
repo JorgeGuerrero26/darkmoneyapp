@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import "tsx/cjs";
@@ -18,7 +19,9 @@ const N = 100;
 test("paired local sample on the same offline engine, without mobile network or native render", t => measure(t,false));
 test("paired HTTP sample with identical loopback transport and synthetic authorization", t => measure(t,true));
 
-async function measure(t,http) {
+test("paired HTTP sample with grouped reservations on both engines", t => measure(t,true,true));
+
+async function measure(t,http,grouped = false) {
   const pg = await createTestServer();
   t.after(pg.close);
   const userId = randomUUID();
@@ -26,11 +29,18 @@ async function measure(t,http) {
   const d = await server(http ? { verify: h => h === authorization ? userId : null } : {});
   t.after(d.close);
   const pgMetrics = [];
-  const localPG = http && await pgListener(t,pg.transportFor(userId),authorization);
+  const pgTransport = pg.transportFor(userId);
+  if (grouped) {
+    const migration = new URL("../../../supabase/migrations/20261230141000_reserve_id_blocks.sql",import.meta.url);
+    await pg.admin.exec(await readFile(migration,"utf8"));
+    pgTransport.reserveIdBlocks = (ws,counts) => pg.asUser(userId,async () =>
+      (await pg.db.query("select public.reserve_id_blocks($1,$2::jsonb) blocks",[ws,JSON.stringify(counts)])).rows[0].blocks);
+  }
+  const localPG = http && await pgListener(t,pgTransport,authorization);
   const stamp = "2024-02-29T12:00:00.000000Z";
   const seed = "INSERT INTO accounts(workspace_id,name,opening_balance) VALUES(1,'fixture',1000)";
   const rows = `INSERT INTO movements(workspace_id,movement_type,occurred_at,source_account_id,source_amount,description)
-    SELECT 1,'expense','${stamp}',1,1,'fixture' `;
+    SELECT 1,'expense','${stamp}',1,'1.00','fixture' `;
   await pg.admin.exec(seed + ";" + rows + "FROM generate_series(1,100)");
   await d.db.prepare(seed).run();
   await d.db.prepare("WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<100) " + rows + "FROM seq").run();
@@ -40,6 +50,7 @@ async function measure(t,http) {
     const transport = http
       ? httpTransport(lab === pg ? localPG : d.origin,authorization,lab === pg ? pgMetrics : d.metrics)
       : lab.transportFor(userId);
+    if (!grouped) delete transport.reserveIdBlocks;
     const db = createTestDriver();
     const engine = new SyncEngine({db,transport});
     assert.equal((await engine.syncNow(1)).error,null);
@@ -62,6 +73,9 @@ async function measure(t,http) {
       const full = await time("cold",() => new SyncEngine({db:fresh,transport}).syncNow(1));
       assert.ok(full.hydrated && !full.error);
       assert.equal((await computeAccountBalances(fresh,1))[0].currentBalance,900-i);
+      const pool = await fresh.all("select table_name,count(distinct id) n from id_pool where workspace_id = 1 group by table_name");
+      assert.equal(pool.length,14);
+      assert.ok(pool.every(row=>row.n===200));
       await fresh.close();
       assert.equal((await time("warm",() => engine.syncNow(1))).pulledRows,0);
       assert.equal((await time("dashboard",() => computeAccountBalances(db,1)))[0].currentBalance,900-i);
@@ -85,6 +99,18 @@ async function measure(t,http) {
     t.diagnostic(JSON.stringify(summary));
     assert.equal(client.errors+client.retries,0);
   }
+  // Conciliar todas las filas remotas, además del saldo en las dos bases SQLite.
+  const ledger = "SELECT id,workspace_id,source_account_id,source_amount,movement_type,status FROM movements ORDER BY id";
+  const normalize = rows => rows.map(row => [
+    String(row.id), String(row.workspace_id), String(row.source_account_id),
+    String(row.source_amount), row.movement_type, row.status,
+  ]);
+  const reference = normalize((await pg.admin.query(ledger)).rows);
+  const actual = normalize((await d.db.prepare(ledger).all()).results);
+  assert.equal(reference.length,100 + N);
+  assert.ok(reference.every(row=>row[3]==="1.00"));
+  assert.equal(new Set(actual.map(r=>r[0])).size,100 + N);
+  assert.deepEqual(actual, reference);
   function report(backend,metrics,keys) {
     const totals = { backend,requests:metrics.length,paths:{} };
     for (const item of metrics) totals.paths[item.path] = (totals.paths[item.path] ?? 0) + 1;
@@ -94,4 +120,6 @@ async function measure(t,http) {
   }
   const paths = report("D1",d.metrics,["queries","read","written","sent","received"]);
   if (http) assert.deepEqual(report("PG",pgMetrics,["sent","received"]),paths);
+  assert.equal(paths.reserve_ids ?? 0,grouped ? 0 : N * 14);
+  assert.equal(paths.reserve_id_blocks ?? 0,grouped ? N : 0);
 }

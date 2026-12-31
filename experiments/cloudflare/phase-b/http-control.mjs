@@ -9,6 +9,7 @@ export async function pgListener(t,tx,authorization) {
     ["/pull_subscription_occurrences", b => tx.pullSubscriptionOccurrences(b.ws,b.cursor,b.limit)],
     ["/sync_live_ids", b => tx.liveIds(b.ws,b.tables)],
     ["/reserve_ids", b => tx.reserveIds(b.ws,b.table,b.count)],
+    ["/reserve_id_blocks", b => tx.reserveIdBlocks(b.ws,b.counts)],
     ["/push_batch", b => tx.pushBatch(b.ops)],
   ]);
   const listener = createServer(async (req,res) => {
@@ -56,6 +57,7 @@ export function httpTransport(origin,authorization,metrics) {
     pullSubscriptionOccurrences:(ws,cursor,limit) => call("pull_subscription_occurrences",{ws,cursor,limit}),
     liveIds:(ws,tables) => call("sync_live_ids",{ws,tables}),
     reserveIds:(ws,table,count) => call("reserve_ids",{ws,table,count}),
+    reserveIdBlocks:(ws,counts) => call("reserve_id_blocks",{ws,counts}),
     pushBatch:ops => call("push_batch",{ws:ops[0]?.workspace_id,ops}),
   };
 }
