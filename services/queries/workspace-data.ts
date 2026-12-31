@@ -33,7 +33,7 @@ import { withLocalBudgetRows } from "./offline-budgets";
 import { withLocalObligations } from "./offline-obligations";
 import { withLocalCounterpartyMovements } from "./offline-counterparties";
 import { useOfflineLocalReady, useOfflineFlag } from "../../lib/offline/react";
-import { localDashboardMovements, type LocalDashboardRange } from "../../features/dashboard/lib/localDashboardMovements";
+import { toDashboardMovementRow, type LocalDashboardRange } from "../../features/dashboard/lib/localDashboardMovements";
 import {
   mirrorObligationEventAttachmentsToMovement,
   type AttachmentLike,
@@ -1304,17 +1304,16 @@ export async function fetchCategoriesOverview(workspaceId: number): Promise<Cate
 
   // Modo sin conexión (beta): con la copia local lista no se pide nada al servidor (sin red esas consultas
   // fallan y la pantalla decía "no se pudieron cargar las categorías"). Lo que sigue arma lo mismo con filas locales.
-  const [localCategoryRows, localSubscriptionRows] = await Promise.all([
+  const [localCategoryRows, localSubscriptionRows, localActivity] = await Promise.all([
     offlineRuntime.listRows(workspaceId, "categories").catch(() => null),
     offlineRuntime.listRows(workspaceId, "subscriptions").catch(() => null),
+    offlineRuntime.categoryMovementActivity(workspaceId).catch(() => null),
   ]);
-  const movementsAreLocal = Boolean(await offlineRuntime.listRows(workspaceId, "movements").catch(() => null));
-  const useLocalRows = Boolean(localCategoryRows && localSubscriptionRows && movementsAreLocal);
+  const useLocalRows = Boolean(localCategoryRows && localSubscriptionRows && localActivity);
   const [catRes, movRes, subRes] = (useLocalRows
     ? await Promise.all([
         Promise.resolve({ data: localCategoryRows, error: null }),
-        // Con la copia local lista, esta función lee de ella y no usa el cliente de Supabase.
-        fetchCatalogMovementRows(supabase, workspaceId, "category_id", false),
+        Promise.resolve({ data: [], error: null }),
         Promise.resolve({ data: localSubscriptionRows, error: null }),
       ])
     : await Promise.all([
@@ -1324,7 +1323,7 @@ export async function fetchCategoriesOverview(workspaceId: number): Promise<Cate
       .eq("workspace_id", workspaceId)
       .order("sort_order", { ascending: true })
       .order("name", { ascending: true }),
-    fetchCatalogMovementRows(supabase, workspaceId, "category_id", false),
+    localActivity ? { data: [], error: null } : fetchCatalogMovementRows(supabase, workspaceId, "category_id", false),
     supabase
       .from("subscriptions")
       .select("category_id, updated_at")
@@ -1359,7 +1358,12 @@ export async function fetchCategoriesOverview(workspaceId: number): Promise<Cate
 
   const movementCount = new Map<number, number>();
   const movementLast = new Map<number, string>();
-  if (!movRes.error) {
+  if (localActivity) {
+    for (const row of localActivity) {
+      movementCount.set(row.category_id, row.total);
+      movementLast.set(row.category_id, row.last);
+    }
+  } else if (!movRes.error) {
     for (const m of movRes.data ?? []) {
       const row = m as { category_id: number; occurred_at: string };
       const cid = row.category_id;
@@ -1784,8 +1788,8 @@ export const DASHBOARD_MOVEMENTS_WINDOW_DAYS = 90;
  */
 async function localDashboardRowsOrNull(workspaceId: number, range: LocalDashboardRange): Promise<DashboardMovementRow[] | null> {
   if (!offlineRuntime.canReadLocal(workspaceId)) return null;
-  const rows = await offlineRuntime.listRows(workspaceId, "movements").catch(() => null);
-  return rows ? localDashboardMovements(rows, range) : null;
+  const rows = await offlineRuntime.dashboardRows(workspaceId, range).catch(() => null);
+  return rows?.map(toDashboardMovementRow) ?? null;
 }
 
 export function useDashboardMovementsQuery(

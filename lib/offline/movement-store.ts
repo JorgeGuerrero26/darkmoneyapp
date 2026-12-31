@@ -1,4 +1,5 @@
 import { applyMovementFilters, type MovementFilters } from "../../features/movements/lib/filters";
+import type { LocalDashboardRange } from "../../features/dashboard/lib/localDashboardMovements";
 import type { MovementRecord } from "../../types/domain";
 import { isMirroredTable, type MirroredTable } from "./schema";
 import type { SqlExecutor, SqlParam } from "./sql-driver";
@@ -194,6 +195,35 @@ export async function listMovementRecords(
   const rows = await db.all<JoinedRow>(sql, params);
   const data = rows.map((row) => fromJoined(row, false));
   return { data, hasMore: data.length === pageSize, nextPage: page + 1 };
+}
+
+// El índice de fecha compara el ISO normalizado. Los mapeadores reciben la fecha y los
+// importes originales, sin trasladar notas ni metadatos de todo el historial a JavaScript.
+export async function dashboardRowsInRange(db: SqlExecutor, workspaceId: number, range: LocalDashboardRange) {
+  const params: SqlParam[] = [workspaceId, normalizeIso(range.from)];
+  let where = "workspace_id=? and occurred_at>=?";
+  if (range.until) {
+    where += " and occurred_at<?";
+    params.push(normalizeIso(range.until));
+  }
+  if (range.postedOnly) where += " and status='posted'";
+  return db.all<Record<string, unknown>>(
+    `select id, movement_type, status, category_id, counterparty_id, description,
+       source_account_id, destination_account_id,
+       json_extract(data,'$.occurred_at') as occurred_at,
+       json_extract(data,'$.source_amount') as source_amount,
+       json_extract(data,'$.destination_amount') as destination_amount,
+       json_extract(data,'$.spend_type_id') as spend_type_id
+     from movements where ${where} order by movements.occurred_at desc, id desc`, params,
+  );
+}
+
+export function categoryActivity(db: SqlExecutor, workspaceId: number) {
+  // La pantalla cuenta todos los estados y compara las cadenas de fecha originales.
+  return db.all<{ category_id: number; total: number; last: string }>(
+    `select category_id, count(*) as total, max(json_extract(data,'$.occurred_at')) as last
+     from movements where workspace_id=? and category_id is not null group by category_id`, [workspaceId],
+  );
 }
 
 export async function getMovementRecord(db: SqlExecutor, id: number): Promise<MovementRecord | null> {

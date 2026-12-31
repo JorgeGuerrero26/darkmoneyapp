@@ -9,7 +9,7 @@ import { createTestServer } from "../../../lib/offline/__tests__/helpers/pglite-
 const require = createRequire(import.meta.url);
 const { createTestDriver } = require("../../../lib/offline/__tests__/helpers/node-sqlite-driver.ts");
 const { createMovementLocal } = require("../../../lib/offline/movement-writes.ts");
-const { computeAccountBalances, listMovementRecords } = require("../../../lib/offline/movement-store.ts");
+const { computeAccountBalances, dashboardRowsInRange, listMovementRecords } = require("../../../lib/offline/movement-store.ts");
 const { SyncEngine } = require("../../../lib/offline/sync-engine.ts");
 const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const { DIRECT_MIRRORED_TABLES } = require("../../../lib/offline/schema.ts");
@@ -139,6 +139,12 @@ for (const size of [10000,50000,100000]) test("synthetic movement mirror "+size,
   })) localPlans[name] = (await db.all("EXPLAIN QUERY PLAN "+sql)).map(row=>row.detail);
   const bytes = async () => (await db.get("pragma page_count")).page_count * (await db.get("pragma page_size")).page_size;
   const sizeBytes = await bytes();
+  const range = { from:"2025-01-02T00:00:00Z", until:"2025-01-03T00:00:00Z", postedOnly:true };
+  const expectedDay = (await pg.admin.query(
+    "SELECT id::integer AS id FROM movements WHERE workspace_id=1 AND status='posted' " +
+    "AND occurred_at >= $1 AND occurred_at < $2 ORDER BY occurred_at DESC,id DESC", [range.from,range.until],
+  )).rows.map(r=>r.id);
+  assert.ok(expectedDay.length > 0);
   for (let i=0; i<samples; i++) {
     const first = await timed("firstRemotePage",()=>remote.pullChanges(1,{},DIRECT_MIRRORED_TABLES,1000));
     assert.equal(first.tables.movements.rows.length,1000);
@@ -149,6 +155,8 @@ for (const size of [10000,50000,100000]) test("synthetic movement mirror "+size,
     assert.equal(balances[0].currentBalance,(opening-123*i)/100);
     const page = await timed("history",()=>listMovementRecords(db,1,{},0,50));
     assert.equal(page.data.length,50);
+    const day = await timed("day",()=>dashboardRowsInRange(db,1,range));
+    assert.deepEqual(day.map(r=>r.id),expectedDay);
     const op = { workspaceId:1, userId:uid, fields:{ description:"synthetic expense", source_account_id:1,
       movement_type:"expense", status:"posted", occurred_at:stamp, source_amount:1.23,client_dedupe_key:"synthetic-"+i } };
     const saved = await timed("save",()=>createMovementLocal(db,op));

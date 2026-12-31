@@ -82,7 +82,9 @@ describe("pantalla de Categorías sin internet", () => {
       sourceAccountId: account!.id, sourceAmount: 12, destinationAccountId: null, destinationAmount: null, categoryId: comida!.id, dedupeKey: "k-cat-flow",
     });
 
+    const reads = jest.spyOn(runtime, "listRows");
     const overview = await fetchCategoriesOverview(WS);
+    expect(reads).not.toHaveBeenCalledWith(WS, "movements");
 
     expect(mockServerCalls).toEqual([]);
     expect(overview.map((category) => category.name)).toEqual(["Comida", "Prueba borrar"]);

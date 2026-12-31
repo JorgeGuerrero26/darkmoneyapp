@@ -1,9 +1,12 @@
 import type { MovementRecord } from "../../types/domain";
+import type { LocalDashboardRange } from "../../features/dashboard/lib/localDashboardMovements";
 import type { MovementFilters } from "../../features/movements/lib/filters";
 import type { MovementFormInput, MovementUpdateInput } from "../../features/movements/lib/movement-input-types";
 import { movementInputToFields, movementUpdateToFields } from "./movement-fields";
 import {
+  categoryActivity,
   computeAccountBalances,
+  dashboardRowsInRange,
   getMovementRecord,
   getServerShapedRow,
   listMovementRecords,
@@ -470,6 +473,21 @@ export class OfflineRuntime {
 
   getMovement(id: number): Promise<MovementRecord | null> {
     return getMovementRecord(this.requireDb(), id);
+  }
+
+  private async readMovementProjection<T>(workspaceId: number, read: (db: SqlDriver) => Promise<T>): Promise<T | null> {
+    const context = await this.resourceContext(workspaceId, "movements");
+    if (!context) return null;
+    const rows = await read(context.db);
+    return this.db === context.db && this.ownsLocalMirror(context.userId, workspaceId) ? rows : null;
+  }
+
+  dashboardRows(workspaceId: number, range: LocalDashboardRange) {
+    return this.readMovementProjection(workspaceId, db => dashboardRowsInRange(db, workspaceId, range));
+  }
+
+  categoryMovementActivity(workspaceId: number) {
+    return this.readMovementProjection(workspaceId, db => categoryActivity(db, workspaceId));
   }
 
   async accountBalances(workspaceId: number): Promise<LocalAccountBalance[] | null> {

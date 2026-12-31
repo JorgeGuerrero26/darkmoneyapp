@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabase";
 import type { DashboardMovementRow } from "../../features/dashboard/lib/dashboard-row";
 import { dayMovementBounds } from "../../features/dashboard/lib/day-movements-model";
-import { selectLocalDashboardRows, toDashboardDayRow } from "../../features/dashboard/lib/localDashboardMovements";
+import { toDashboardDayRow } from "../../features/dashboard/lib/localDashboardMovements";
 import { offlineRuntime } from "../../lib/offline/instance";
 import { useOfflineLocalReady } from "../../lib/offline/react";
 
@@ -57,10 +57,9 @@ export async function fetchDashboardDayMovements(client: Pick<SupabaseClient, "f
 /** El día completo desde la copia del teléfono (modo sin conexión, beta); `null` = no hay copia lista. */
 export async function localDashboardDayMovements(workspaceId: number, day: string): Promise<DashboardDayMovement[] | null> {
   if (!offlineRuntime.canReadLocal(workspaceId)) return null;
-  const rows = await offlineRuntime.listRows(workspaceId, "movements").catch(() => null);
-  if (!rows) return null;
   const { from, until } = dayMovementBounds(day);
-  return selectLocalDashboardRows(rows, { from, until, postedOnly: true }).map(toDashboardDayRow);
+  const rows = await offlineRuntime.dashboardRows(workspaceId, { from, until, postedOnly: true }).catch(() => null);
+  return rows?.map(toDashboardDayRow) ?? null;
 }
 
 export function useDashboardDayMovementsQuery(workspaceId: number | null, userId: string | null | undefined, day: string | null) {

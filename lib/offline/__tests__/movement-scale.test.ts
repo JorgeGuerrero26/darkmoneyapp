@@ -1,6 +1,7 @@
 import { createTestDriver } from "./helpers/node-sqlite-driver";
 import { migrate } from "../schema";
-import { computeAccountBalances, upsertMovementRows } from "../movement-store";
+import { localDashboardMovements, selectLocalDashboardRows, toDashboardDayRow, toDashboardMovementRow } from "../../../features/dashboard/lib/localDashboardMovements";
+import { categoryActivity, computeAccountBalances, dashboardRowsInRange, upsertMovementRows } from "../movement-store";
 import { countOutbox, enqueueOp } from "../outbox";
 
 const stamp = "2026-12-01T12:00:00.000Z";
@@ -43,5 +44,35 @@ it("revierte todo el lote si la segunda sentencia de la página falla", async ()
     const rows = Array.from({ length:65 }, (_,i) => row(i+1));
     await expect(db.transaction(tx => upsertMovementRows(tx,rows))).rejects.toThrow("fixture");
     expect(await db.get("select count(*) n from movements")).toMatchObject({n:0});
+  } finally { await db.close(); }
+});
+
+it("filters the local dashboard by the exact interval and preserves the daily and category totals", async () => {
+  const db = createTestDriver();
+  const rows = [
+    { ...row(1), occurred_at:"2026-10-02T04:59:59.999999Z", category_id:8 },
+    { ...row(2), occurred_at:"2026-10-02T00:00:00-05:00", category_id:8, destination_amount:null, spend_type_id:9 },
+    { ...row(3), occurred_at:"2026-10-02T05:00:00.000001Z", category_id:8, source_amount:null, destination_amount:"1.30" },
+    { ...row(4), occurred_at:"2026-10-02T06:00:00Z", category_id:8, status:"pending" },
+    { ...row(5), occurred_at:"2026-10-03T05:00:00Z", category_id:7, status:"voided" },
+    { ...row(6), occurred_at:"2026-10-02T06:00:01Z", category_id:8, workspace_id:2 },
+  ];
+  const mine = rows.filter(r => r.workspace_id === 1);
+  const day = { from:"2026-10-02T00:00:00-05:00", until:"2026-10-03T00:00:00-05:00", postedOnly:true };
+  try {
+    await migrate(db);
+    await upsertMovementRows(db,rows);
+    const result = await dashboardRowsInRange(db,1,day);
+    expect(result.map(toDashboardDayRow)).toEqual(selectLocalDashboardRows(mine,day).map(toDashboardDayRow));
+    expect(result.map(r=>r.id)).toEqual([3,2]);
+    expect(result[0]).not.toHaveProperty("client_dedupe_key");
+    for (const range of [{ from:day.from }, { ...day,postedOnly:false }]) {
+      const projected = await dashboardRowsInRange(db,1,range);
+      expect(projected.map(toDashboardMovementRow)).toEqual(localDashboardMovements(mine,range));
+    }
+    expect((await categoryActivity(db,1)).sort((a,b)=>a.category_id-b.category_id)).toEqual([
+      { category_id:7, total:1, last:rows[4].occurred_at },
+      { category_id:8, total:4, last:rows[3].occurred_at },
+    ]);
   } finally { await db.close(); }
 });
