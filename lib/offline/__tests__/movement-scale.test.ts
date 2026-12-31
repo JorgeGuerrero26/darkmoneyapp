@@ -1,7 +1,7 @@
 import { createTestDriver } from "./helpers/node-sqlite-driver";
 import { migrate } from "../schema";
 import { localDashboardMovements, selectLocalDashboardRows, toDashboardDayRow, toDashboardMovementRow } from "../../../features/dashboard/lib/localDashboardMovements";
-import { categoryActivity, computeAccountBalances, dashboardRowsInRange, upsertMovementRows } from "../movement-store";
+import { categoryActivity, computeAccountBalances, dashboardRowsInRange, localIds, upsertMovementRows } from "../movement-store";
 import { countOutbox, enqueueOp } from "../outbox";
 
 const stamp = "2026-12-01T12:00:00.000Z";
@@ -9,6 +9,21 @@ function row(id: number) {
   return { id, workspace_id: 1, status: "posted", movement_type: "expense", source_account_id: 1,
     source_amount: "0.07", occurred_at: stamp, updated_at: stamp, client_dedupe_key: "fixture-" + id };
 }
+
+it("lee identificadores locales por espacio sin redondear enteros ni interpretar fallos como una lista vacía", async () => {
+  const db = createTestDriver();
+  try {
+    await migrate(db);
+    expect(await localIds(db,"subscription_occurrences",1)).toEqual([]);
+    await db.exec(`insert into subscription_occurrences(id,workspace_id,updated_at,data)
+      values(1,1,'a','{}'),(2,2,'a','{}'),(9007199254740991,1,'b','{}')`);
+    expect((await localIds(db,"subscription_occurrences",1)).sort((a,b)=>a-b)).toEqual([1,Number.MAX_SAFE_INTEGER]);
+    expect(await localIds(db,"subscription_occurrences",2)).toEqual([2]);
+    await db.exec("insert into subscription_occurrences(id,workspace_id,updated_at,data) values(9007199254740993,1,'c','{}')");
+    await expect(localIds(db,"subscription_occurrences",1)).rejects.toThrow("inválidos");
+    await expect(localIds(db,"unregistered",1)).rejects.toThrow("no reflejada");
+  } finally { await db.close(); }
+});
 
 it("mantiene las filas y la cola al instalar índices sobre una base v4 existente", async () => {
   const db = createTestDriver();

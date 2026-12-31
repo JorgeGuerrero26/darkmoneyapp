@@ -86,8 +86,15 @@ export async function deleteMirrorRows(db: SqlExecutor, table: string, ids: numb
 
 export async function localIds(db: SqlExecutor, table: string, workspaceId: number): Promise<number[]> {
   if (!isMirroredTable(table)) throw new Error(`Tabla no reflejada en local: ${table}`);
-  const rows = await db.all<{ id: number }>(`select id from ${table} where workspace_id = ?`, [workspaceId]);
-  return rows.map((row) => Number(row.id));
+  // Solo se compara pertenencia. Una lista evita transferir un objeto por fila al móvil.
+  const row = await db.get<{ ids: string }>(
+    `select json_group_array(id) as ids from ${table} where workspace_id = ?`, [workspaceId],
+  );
+  const ids: unknown = row && JSON.parse(row.ids);
+  if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+    throw new Error("Identificadores locales inválidos.");
+  }
+  return ids;
 }
 
 export async function getServerShapedRow(db: SqlExecutor, table: string, id: number): Promise<ServerRow | null> {
