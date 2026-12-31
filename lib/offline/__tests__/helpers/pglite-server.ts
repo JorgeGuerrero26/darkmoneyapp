@@ -23,8 +23,10 @@ const MIGRATIONS_DIR = join(process.cwd(), "supabase", "migrations");
 
 export type TestServer = Awaited<ReturnType<typeof createTestServer>>;
 
-export async function createTestServer(options: { phase3?: boolean; phase4?: boolean; groups?: boolean } = {}) {
-  const db = new PGlite();
+type TestServerOptions = { phase3?: boolean; phase4?: boolean; groups?: boolean };
+
+// Misma estructura ficticia y mismas migraciones para PGlite y PostgreSQL aislado.
+export async function installTestSchema(db: { exec(sql: string): Promise<unknown> }, options: TestServerOptions = {}) {
   await db.exec(`
     create role authenticated nologin; create role anon nologin;
     create schema auth;
@@ -148,6 +150,11 @@ export async function createTestServer(options: { phase3?: boolean; phase4?: boo
   if (options.groups !== false) await db.exec(readFileSync(join(MIGRATIONS_DIR, PHASE5_GROUPS_MIGRATION), "utf8"));
   if (options.groups !== false) await db.exec(readFileSync(join(MIGRATIONS_DIR, PHASE5_INCOME_MIGRATION), "utf8"));
   if (options.groups !== false) await db.exec(readFileSync(join(MIGRATIONS_DIR, PHASE5_EVENTS_MIGRATION), "utf8"));
+}
+
+export async function createTestServer(options: TestServerOptions = {}) {
+  const db = new PGlite();
+  await installTestSchema(db, options);
 
   // Una sola conexión: cada llamada fija usuario + rol y los restablece, bajo un candado.
   let tail: Promise<unknown> = Promise.resolve();
