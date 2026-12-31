@@ -73,6 +73,8 @@ export function PaymentForm({ visible, onClose, onSuccess, obligation, editEvent
   const {
     data: editEventAttachments = [],
     isLoading: editEventAttachmentsLoading,
+    isError: editEventAttachmentsError,
+    refetch: reloadEventAttachments,
   } = useObligationEventAttachmentsQuery(
     visible && editEvent ? paymentWorkspaceId : null,
     visible && editEvent ? editEvent.id : null,
@@ -766,6 +768,7 @@ export function PaymentForm({ visible, onClose, onSuccess, obligation, editEvent
           attachments={attachments}
           onChange={setAttachments}
           isHydratingExisting={isEditMode && editEventAttachmentsLoading}
+          onRetryExisting={editEventAttachmentsError ? () => { void reloadEventAttachments(); } : undefined}
         />
       </View>
 

@@ -11,24 +11,19 @@ export type StorageAttachmentObject = {
 export function countEntityAttachmentsById(
   rootPrefix: string,
   objects: readonly StorageAttachmentObject[],
+  counts: Record<number, number> = {},
+  seen = new Set<string>(),
 ): Record<number, number> {
   const normalizedRoot = rootPrefix.replace(/^\/+|\/+$/g, "");
   const marker = `${normalizedRoot}/`;
-  const counts: Record<number, number> = {};
+  // Se conservan solo las rutas para evitar duplicados entre páginas.
 
   for (const object of objects) {
     const rawPath = object.key ?? object.name ?? "";
     const normalizedPath = rawPath.replace(/^\/+/, "");
-    let relativePath: string;
-
-    if (normalizedPath.startsWith(marker)) {
-      relativePath = normalizedPath.slice(marker.length);
-    } else {
-      // Algunas respuestas incluyen el bucket antes de la key del objeto.
-      const markerIndex = normalizedPath.indexOf(`/${marker}`);
-      if (markerIndex < 0) continue;
-      relativePath = normalizedPath.slice(markerIndex + marker.length + 1);
-    }
+    const path = normalizedPath.replace(/^receipts\//, "");
+    if (!path.startsWith(marker) || seen.has(path)) continue;
+    const relativePath = path.slice(marker.length);
 
     const separatorIndex = relativePath.indexOf("/");
     if (separatorIndex <= 0 || separatorIndex === relativePath.length - 1) continue;
@@ -38,6 +33,7 @@ export function countEntityAttachmentsById(
     const entityId = Number(entityIdText);
     if (!Number.isSafeInteger(entityId) || entityId <= 0) continue;
 
+    seen.add(path);
     counts[entityId] = (counts[entityId] ?? 0) + 1;
   }
 

@@ -131,6 +131,8 @@ function MovementDetailScreen() {
   const {
     data: movementAttachments = [],
     isLoading: attachmentsLoading,
+    isError: attachmentsError,
+    refetch: reloadAttachments,
   } = useMovementAttachmentsQuery(movement?.workspaceId, movement?.id);
 
   useEffect(() => {
@@ -291,9 +293,8 @@ function MovementDetailScreen() {
     return [{ workspaceId: movement.workspaceId, entityType: "obligation-event" as const, entityId: linkedEventId }];
   }
 
-  function invalidateAttachmentQueries() {
+  function invalidateMirrorQueries() {
     if (!movement) return;
-    void queryClient.invalidateQueries({ queryKey: ["movement-attachments", movement.workspaceId, movement.id] });
     if (linkedEventId) {
       void queryClient.invalidateQueries({
         queryKey: ["entity-attachments", movement.workspaceId, "obligation-event", linkedEventId],
@@ -366,7 +367,7 @@ function MovementDetailScreen() {
               transferSourceCurrencyCode={transferSourceCurrencyCode}
               transferDestinationCurrencyCode={transferDestinationCurrencyCode}
               fxRate={transferFxRate}
-              attachmentsCount={movementAttachments.length}
+              attachmentsCount={attachmentsError ? null : movementAttachments.length}
               attachmentsLoading={attachmentsLoading}
               onPressAttachments={() => setAttachmentsSheetOpen(true)}
               obligationId={movement.obligationId}
@@ -418,15 +419,17 @@ function MovementDetailScreen() {
           {movement ? (
 
             <MovementAttachmentsSheet
+              key={[profile?.id, movement.workspaceId, movement.id].join("/")}
               visible={attachmentsSheetOpen}
               onClose={() => setAttachmentsSheetOpen(false)}
               movementId={movement.id}
               workspaceId={movement.workspaceId}
               existing={movementAttachments}
               loading={attachmentsLoading}
+              onRetry={attachmentsError ? () => { void reloadAttachments(); } : undefined}
               onRemoveStoragePath={async (filePath) => {
                 await removeAttachmentFile({ filePath, mirrorTargets: attachmentMirrorTargets() });
-                invalidateAttachmentQueries();
+                invalidateMirrorQueries();
               }}
             />
           ) : null}

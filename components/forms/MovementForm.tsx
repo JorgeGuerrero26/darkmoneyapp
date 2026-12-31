@@ -139,6 +139,8 @@ export function MovementForm({ visible, onClose, onSuccess, entranceAnimation, d
   const {
     data: editMovementAttachments = [],
     isLoading: editMovementAttachmentsLoading,
+    isError: editMovementAttachmentsError,
+    refetch: reloadMovementAttachments,
   } = useMovementAttachmentsQuery(
     visible && editMovement ? editMovement.workspaceId : null,
     visible && editMovement ? editMovement.id : null,
@@ -1502,6 +1504,7 @@ export function MovementForm({ visible, onClose, onSuccess, entranceAnimation, d
             onChangeAttachments={setAttachments}
             savedMovementId={savedMovementId}
             isHydratingExistingAttachments={editMovementAttachmentsLoading}
+            onRetryExistingAttachments={editMovementAttachmentsError ? () => { void reloadMovementAttachments(); } : undefined}
             onOpenCategory={() => setCategoryPickerOpen(true)}
             onOpenCounterparty={() => setCounterpartyPickerOpen(true)}
             submitError={submitError}

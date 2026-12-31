@@ -13,6 +13,7 @@ import { OfflineNotice } from "../ui/OfflineNotice";
 import { useToast } from "../../hooks/useToast";
 import { useWorkspace } from "../../lib/workspace-context";
 import { useUserEntitlementQuery } from "../../services/queries/workspace-data";
+import { Button } from "../ui/Button";
 import { BottomSheet } from "../ui/BottomSheet";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { COLORS } from "../../constants/theme";
@@ -32,6 +33,7 @@ type Props = {
   attachments: Attachment[];
   onChange: (attachments: Attachment[]) => void;
   isHydratingExisting?: boolean;
+  onRetryExisting?: () => void;
   /**
    * Tocar una miniatura para verla en grande. Sin esto la miniatura solo se puede borrar, que es
    * lo contrario de para qué se guarda un comprobante.
@@ -56,6 +58,7 @@ export function AttachmentPicker({
   attachments,
   onChange,
   isHydratingExisting = false,
+  onRetryExisting,
   onPressAttachment,
   onRemoveStoragePath,
 }: Props) {
@@ -108,11 +111,11 @@ export function AttachmentPicker({
       void queryClient.invalidateQueries({
         queryKey: ["movement-attachments", activeWorkspaceId, resolvedEntityId],
       });
-      return;
+    } else {
+      void queryClient.invalidateQueries({
+        queryKey: ["entity-attachments", activeWorkspaceId, entityType, resolvedEntityId],
+      });
     }
-    void queryClient.invalidateQueries({
-      queryKey: ["entity-attachments", activeWorkspaceId, entityType, resolvedEntityId],
-    });
     void queryClient.invalidateQueries({
       queryKey: ["entity-attachment-counts", activeWorkspaceId, entityType],
     });
@@ -169,6 +172,7 @@ export function AttachmentPicker({
   async function processSelectedAssets(assets: ImagePicker.ImagePickerAsset[]) {
     setUploading(true);
     const newAttachments: Attachment[] = [...attachments];
+    let uploaded = false;
 
     for (const asset of assets) {
       const uri = asset.uri;
@@ -195,9 +199,7 @@ export function AttachmentPicker({
             uploadProgress: 100,
           };
           onChange([...newAttachments]);
-          if (activeWorkspaceId && resolvedEntityId) {
-            invalidateAttachmentQueries();
-          }
+          uploaded = true;
         }
       } catch (error) {
         const index = newAttachments.findIndex((attachment) => attachment.uri === uri && attachment.isUploading);
@@ -216,6 +218,7 @@ export function AttachmentPicker({
     }
 
     setUploading(false);
+    if (uploaded) invalidateAttachmentQueries();
   }
 
   function openDeleteConfirmation(index: number) {
@@ -265,6 +268,16 @@ export function AttachmentPicker({
     }
     if (!isOnline) return; // el botón ya está desactivado y el aviso está a la vista
     setSourceSheetVisible(true);
+  }
+
+  if (onRetryExisting && !uploading) {
+    return (
+      <Button
+        label="Reintentar carga de comprobantes"
+        disabled={!isOnline}
+        onPress={onRetryExisting}
+      />
+    );
   }
 
   return (

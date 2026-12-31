@@ -18,7 +18,7 @@ type Props = {
   transferSourceCurrencyCode: string;
   transferDestinationCurrencyCode: string;
   fxRate: number | null;
-  attachmentsCount: number;
+  attachmentsCount: number | null;
   attachmentsLoading: boolean;
   onPressAttachments: () => void;
   /** Lo que se enseña bajo la fila de comprobantes cuando está abierta. */
@@ -99,9 +99,11 @@ export const MovementDetailFields = memo(function MovementDetailFields({
 
   const attachmentsValue = attachmentsLoading
     ? "Cargando…"
-    : attachmentsCount === 0
-      ? "Agregar"
-      : `${attachmentsCount} ${attachmentsCount === 1 ? "archivo" : "archivos"}`;
+    : attachmentsCount == null
+      ? "Reintentar"
+      : attachmentsCount === 0
+        ? "Agregar"
+        : `${attachmentsCount} ${attachmentsCount === 1 ? "archivo" : "archivos"}`;
 
   // "Origen" no anunciaba un origen: anunciaba un campo vacío que pregunta si esto forma parte
   // de un crédito. Es una fila más, y dice que no cuando no.

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { useAuth } from "../../lib/auth-context";
 import { STALE } from "../../lib/query-client";
 import { SUPABASE_STORAGE_BUCKET } from "../../constants/config";
 import {
@@ -36,7 +37,8 @@ async function fetchEntityAttachments(
 
   if (listError) throw listError;
 
-  const visibleFiles = (files ?? [])
+  if (!files) throw new Error("No se pudo completar el listado de comprobantes.");
+  const visibleFiles = files
     .filter((item) => item.name && !item.name.endsWith("/"))
     .sort((a, b) => {
       const aTime = a.updated_at ?? a.created_at ?? "";
@@ -53,21 +55,19 @@ async function fetchEntityAttachments(
 
   if (signedError) throw signedError;
 
-  return visibleFiles
-    .map((item, index): EntityAttachmentFile | null => {
-      const signedUrl = signedUrls?.[index]?.signedUrl;
-      if (!signedUrl) return null;
-      return {
-        filePath: filePaths[index],
-        fileName: item.name,
-        signedUrl,
-        mimeType: item.metadata?.mimetype ?? null,
-        sizeBytes: item.metadata?.size ? Number(item.metadata.size) : null,
-        createdAt: item.created_at ?? null,
-        updatedAt: item.updated_at ?? null,
-      };
-    })
-    .filter((item): item is EntityAttachmentFile => item !== null);
+  return visibleFiles.map((item, index): EntityAttachmentFile => {
+    const signedUrl = signedUrls?.[index]?.signedUrl;
+    if (!signedUrl) throw new Error("No se pudo consultar un comprobante.");
+    return {
+      filePath: filePaths[index],
+      fileName: item.name,
+      signedUrl,
+      mimeType: item.metadata?.mimetype ?? null,
+      sizeBytes: item.metadata?.size ? Number(item.metadata.size) : null,
+      createdAt: item.created_at ?? null,
+      updatedAt: item.updated_at ?? null,
+    };
+  });
 }
 
 async function fetchEntityAttachmentCounts(
@@ -77,7 +77,9 @@ async function fetchEntityAttachmentCounts(
   if (!supabase) throw new Error("Supabase no esta configurado.");
   const rootPrefix = `${workspaceId}/${entityType}`;
   const storage = supabase.storage.from(SUPABASE_STORAGE_BUCKET);
-  const objects: Array<{ key?: string | null; name?: string | null }> = [];
+  const counts: EntityAttachmentCounts = {};
+  const cursors = new Set<string>();
+  const seen = new Set<string>();
   let cursor: string | undefined;
 
   do {
@@ -87,19 +89,40 @@ async function fetchEntityAttachmentCounts(
       limit: 1000,
       with_delimiter: false,
     });
-    // Los badges son informativos. Si Storage no responde, omitirlos es mas seguro
-    // que volver al N+1 de una solicitud por fila y saturar el resto de la app.
-    if (error || !data) return {};
-    objects.push(...data.objects);
-
-    if (!data.hasNext) break;
-    // Evita mostrar un conteo parcial si el servidor marca otra pagina pero no
-    // entrega el cursor necesario para leerla.
-    if (!data.nextCursor) return {};
+    if (error) throw error;
+    if (!data) throw new Error("No se pudo consultar los comprobantes.");
+    countEntityAttachmentsById(rootPrefix, data.objects, counts, seen);
+    if (!data.hasNext) return counts;
+    if (!data.nextCursor || cursors.has(data.nextCursor)) {
+      throw new Error("No se pudo completar el conteo de comprobantes.");
+    }
     cursor = data.nextCursor;
+    cursors.add(cursor);
   } while (cursor);
+  return counts;
+}
 
-  return countEntityAttachmentsById(rootPrefix, objects);
+// Las lecturas admiten un único reintento diferido. Nunca se reintenta un rechazo de permisos.
+function retryStorageRead(attempt: number, error: unknown) {
+  if (attempt !== 0 || !error || typeof error !== "object") return false;
+  const e = error as { status?: unknown; statusCode?: unknown; code?: string; message?: string };
+  const status = Number(e.status ?? e.statusCode);
+  if (status) return status === 408 || status === 429 || (status >= 500 && status < 600);
+  return e.code === "database_timeout" || /network request failed|failed to fetch|timed? ?out/i.test(e.message ?? "");
+}
+
+const readOptions = {
+  // La opción global conserva el dato anterior al cambiar de clave, incluso las URL firmadas.
+  placeholderData: () => undefined,
+  staleTime: STALE.short,
+  retry: retryStorageRead,
+  retryDelay: 1_500,
+  meta: { uxBlocking: false },
+};
+
+function useAttachmentUser() {
+  const { session, profile } = useAuth();
+  return session?.user.id === profile?.id ? profile?.id : undefined;
 }
 
 export function useEntityAttachmentsQuery(
@@ -107,14 +130,18 @@ export function useEntityAttachmentsQuery(
   entityType?: AttachmentEntityType | null,
   entityId?: number | null,
 ) {
+  const user = useAttachmentUser();
   return useQuery({
-    queryKey: ["entity-attachments", workspaceId ?? null, entityType ?? null, entityId ?? null],
+    ...readOptions,
+    // Mantener los prefijos de invalidación que se usan al adjuntar, eliminar o copiar.
+    queryKey: entityType === "movement"
+      ? ["movement-attachments", workspaceId ?? null, entityId ?? null, user]
+      : ["entity-attachments", workspaceId ?? null, entityType ?? null, entityId ?? null, user],
     queryFn: async (): Promise<EntityAttachmentFile[]> => {
-      if (!workspaceId || !entityType || !entityId) return [];
+      if (!user || !workspaceId || !entityType || !entityId) return [];
       return fetchEntityAttachments(workspaceId, entityType, entityId);
     },
-    enabled: Boolean(workspaceId && entityType && entityId),
-    staleTime: STALE.short,
+    enabled: Boolean(user && workspaceId && entityType && entityId),
   });
 }
 
@@ -125,20 +152,33 @@ export function useObligationEventAttachmentsQuery(
   return useEntityAttachmentsQuery(workspaceId, "obligation-event", eventId);
 }
 
+// Los conteos son por espacio, no por página. Los IDs solo habilitan la primera lectura.
+function useAttachmentCounts(
+  type: AttachmentEntityType,
+  workspaceId: number | null | undefined,
+  ids: number[] | null | undefined,
+  enabled: boolean,
+) {
+  const user = useAttachmentUser();
+  const hasIds = ids?.some((id) => Number.isSafeInteger(id) && id > 0);
+  return useQuery({
+    ...readOptions,
+    queryKey: ["entity-attachment-counts", workspaceId ?? null, type, user],
+    queryFn: async (): Promise<EntityAttachmentCounts> => {
+      if (!user || !workspaceId) return {};
+      return fetchEntityAttachmentCounts(workspaceId, type);
+    },
+    enabled: Boolean(enabled && user && workspaceId && hasIds),
+    // El indicador es accesorio. No repetir automáticamente el listado de todo el espacio.
+    retry: false,
+  });
+}
+
 export function useObligationEventAttachmentCountsQuery(
   workspaceId?: number | null,
   eventIds?: number[] | null,
 ) {
-  const normalizedIds = (eventIds ?? []).filter((value) => Number.isFinite(value) && value > 0);
-  return useQuery({
-    queryKey: ["entity-attachment-counts", workspaceId ?? null, "obligation-event"],
-    queryFn: async (): Promise<EntityAttachmentCounts> => {
-      if (!workspaceId || normalizedIds.length === 0) return {};
-      return fetchEntityAttachmentCounts(workspaceId, "obligation-event");
-    },
-    enabled: Boolean(workspaceId && normalizedIds.length > 0),
-    staleTime: STALE.short,
-  });
+  return useAttachmentCounts("obligation-event", workspaceId, eventIds, true);
 }
 
 export function useMovementAttachmentCountsQuery(
@@ -146,27 +186,7 @@ export function useMovementAttachmentCountsQuery(
   movementIds?: number[] | null,
   enabled = true,
 ) {
-  const normalizedIds = (movementIds ?? []).filter((value) => Number.isFinite(value) && value > 0);
-  return useQuery({
-    /**
-     * **Los ids no van en la clave.** La consulta no los usa: pide de una vez los conteos del
-     * workspace entero y de ahí sale el número de cada fila.
-     *
-     * Metidos en la clave —unidos en un string— cada página de la lista infinita inventaba una
-     * clave nueva: 30 ids más, otra entrada de caché, y **otra descarga completa de lo mismo**.
-     * Desplazándose por Movimientos eso son veinte copias del mismo resultado, veinte listados
-     * al servidor y un string de claves que crece con cada página. El refresco al adjuntar un
-     * comprobante lo dan las invalidaciones, que ya apuntan a esta clave por prefijo.
-     */
-    queryKey: ["entity-attachment-counts", workspaceId ?? null, "movement"],
-    meta: { uxBlocking: false },
-    queryFn: async (): Promise<EntityAttachmentCounts> => {
-      if (!workspaceId || normalizedIds.length === 0) return {};
-      return fetchEntityAttachmentCounts(workspaceId, "movement");
-    },
-    enabled: Boolean(enabled && workspaceId && normalizedIds.length > 0),
-    staleTime: STALE.short,
-  });
+  return useAttachmentCounts("movement", workspaceId, movementIds, enabled);
 }
 
 export function useMovementAttachmentsQuery(

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { ChevronLeft } from "lucide-react-native";
-import { useQueryClient } from "@tanstack/react-query";
 
 import { BottomSheet } from "../../../../components/ui/BottomSheet";
 import { COLORS, FONT_FAMILY, FONT_SIZE, RADIUS, SPACING, SURFACE } from "../../../../constants/theme";
@@ -16,6 +15,7 @@ type Props = {
   /** Los que ya están guardados, tal como los devuelve la consulta del detalle. */
   existing: MovementAttachmentFile[];
   loading: boolean;
+  onRetry?: () => void;
   /** Borra el archivo y su espejo en el evento de la obligación, si lo hay. */
   onRemoveStoragePath: (storagePath: string) => Promise<void>;
 };
@@ -38,9 +38,9 @@ export function MovementAttachmentsSheet({
   workspaceId,
   existing,
   loading,
+  onRetry,
   onRemoveStoragePath,
 }: Props) {
-  const queryClient = useQueryClient();
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   /**
    * El comprobante en grande se enseña DENTRO de la hoja, no en un modal encima: iOS presenta un
@@ -51,7 +51,7 @@ export function MovementAttachmentsSheet({
 
   // Se parte de lo que ya hay guardado, igual que hace el formulario al editar.
   useEffect(() => {
-    if (!visible || loading) return;
+    if (!visible || loading || onRetry) return;
     const key = `${movementId}:${existing.map((file) => file.filePath).join("|")}`;
     if (hydratedRef.current === key) return;
     hydratedRef.current = key;
@@ -60,7 +60,7 @@ export function MovementAttachmentsSheet({
       storagePath: file.filePath,
       isUploading: false,
     })));
-  }, [existing, loading, movementId, visible]);
+  }, [existing, loading, movementId, onRetry, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -69,16 +69,10 @@ export function MovementAttachmentsSheet({
     }
   }, [visible]);
 
-  function handleClose() {
-    void queryClient.invalidateQueries({ queryKey: ["movement-attachments", workspaceId, movementId] });
-    void queryClient.invalidateQueries({ queryKey: ["entity-attachment-counts", workspaceId, "movement"] });
-    onClose();
-  }
-
   return (
     <BottomSheet
       visible={visible}
-      onClose={handleClose}
+      onClose={onClose}
       title="Comprobantes"
       snapHeight={0.6}
       entranceAnimation="springFade"
@@ -104,6 +98,7 @@ export function MovementAttachmentsSheet({
           attachments={attachments}
           onChange={setAttachments}
           isHydratingExisting={loading}
+          onRetryExisting={onRetry}
           onPressAttachment={setPreview}
           onRemoveStoragePath={onRemoveStoragePath}
         />

@@ -107,6 +107,7 @@ type Props = {
   onChangeAttachments: (next: Attachment[]) => void;
   savedMovementId: number | undefined;
   isHydratingExistingAttachments: boolean;
+  onRetryExistingAttachments?: () => void;
   attachmentSheetEntranceAnimation?: "slide" | "springFade";
 
   // Selectores de categoría y contraparte: los abre el formulario, porque su capa tiene que
@@ -176,6 +177,7 @@ export const StepDetails = memo(function StepDetails({
   onChangeAttachments,
   savedMovementId,
   isHydratingExistingAttachments,
+  onRetryExistingAttachments,
   attachmentSheetEntranceAnimation,
   onOpenCategory,
   onOpenCounterparty,
@@ -357,6 +359,7 @@ export const StepDetails = memo(function StepDetails({
         attachments={attachments}
         onChange={onChangeAttachments}
         isHydratingExisting={isEditing && isHydratingExistingAttachments}
+        onRetryExisting={onRetryExistingAttachments}
       />
 
 
