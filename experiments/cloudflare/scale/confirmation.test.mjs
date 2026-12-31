@@ -12,6 +12,11 @@ const { createMovementLocal } = require("../../../lib/offline/movement-writes.ts
 const { SyncEngine } = require("../../../lib/offline/sync-engine.ts");
 const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const { addPoolIds } = require("../../../lib/offline/id-pool.ts");
+// Without this option keep the original comparison of separate vs bundled reads.
+const historyMode = process.env.DM_SCALE_HISTORY_VERSIONS ?? "off";
+assert.ok(["off","bundled","separate"].includes(historyMode));
+const versioned = historyMode !== "off";
+const bundledControl = historyMode === "bundled";
 
 function summarize(rows) {
   assert.equal(rows.length,100);
@@ -32,6 +37,7 @@ for (const [size,history] of [[10000,0],[50000,100],[100000,100],[100000,10000]]
     await pg.addMember(1,uid);
     await seed(pg,size);
     await pg.admin.exec(await migration("20261231160000_pull_changes_delta.sql"));
+    if (versioned) await pg.admin.exec(await migration("20261231164600_subscription_history_versions.sql"));
     await pg.admin.exec(`
       INSERT INTO subscriptions(workspace_id) VALUES(1),(2);
       INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
@@ -41,6 +47,8 @@ for (const [size,history] of [[10000,0],[50000,100],[100000,100],[100000,10000]]
     `);
     const remote = pg.transportFor(uid);
     const logs = { control:[],delta:[] };
+    const historyBytes = { control:0,delta:0 };
+    let historyReply;
     let active;
     let delta = false;
     async function measure(key,fn) {
@@ -53,15 +61,25 @@ for (const [size,history] of [[10000,0],[50000,100],[100000,100],[100000,10000]]
     }
     const transport = {
       ...remote,
+      historyVersions:versioned,
       pushBatch:ops=>measure("push",()=>remote.pushBatch(ops)),
-      pullChanges(ws,cursors,tables,limit) {
-        return measure("read",()=>delta
-          ? pg.asUser(uid,async () => (await pg.db.query(
-              "SELECT public.pull_changes_delta($1,$2::jsonb,$3::text[],$4,true) r",
-              [ws,JSON.stringify(cursors),tables,limit])).rows[0].r)
-          : remote.pullChanges(ws,cursors,tables,limit));
+      pullChanges(ws,cursors,tables,limit,token) {
+        if (!delta && !bundledControl) return measure("read",()=>remote.pullChanges(ws,cursors,tables,limit));
+        return measure("read",()=>pg.asUser(uid,async () => {
+          const args = [ws,JSON.stringify(cursors),tables,limit];
+          const {rows} = versioned && delta
+            ? await pg.db.query("SELECT public.pull_changes_with_history($1,$2::jsonb,$3::text[],$4,$5) r",[...args,token ?? null])
+            : await pg.db.query("SELECT public.pull_changes_delta($1,$2::jsonb,$3::text[],$4,true) r",args);
+          const {subscription_history,history_token,history_unchanged} = rows[0].r;
+          historyReply = {subscription_history,history_token,history_unchanged};
+          return rows[0].r;
+        }));
       },
-      pullSubscriptionOccurrences:(...args)=>measure("read",()=>remote.pullSubscriptionOccurrences(...args)),
+      pullSubscriptionOccurrences:(...args)=>measure("read",async ()=>{
+        const page = await remote.pullSubscriptionOccurrences(...args);
+        historyReply = {subscription_history:page};
+        return page;
+      }),
       reserveIds:(...args)=>measure("extra",()=>remote.reserveIds(...args)),
       liveIds:(...args)=>measure("extra",()=>remote.liveIds(...args)),
     };
@@ -76,6 +94,11 @@ for (const [size,history] of [[10000,0],[50000,100],[100000,100],[100000,10000]]
       assert.ok(actual.every((row,i)=>row.id===i+1 && row.money_cents===1929));
     };
     await checkHistory();
+    if (versioned) {
+      delta = true;
+      assert.equal((await engine.syncNow(1)).error,null);
+      assert.equal(historyReply.subscription_history.live_ids.length,history);
+    }
 
     // ABBA alternation on one server, user, workspace and mirror. Both paths run 100 times.
     for (let i=0;i<200;i++) {
@@ -90,6 +113,7 @@ for (const [size,history] of [[10000,0],[50000,100],[100000,100],[100000,10000]]
       assert.ok(saved);
       assert.equal((await createMovementLocal(db,input)).id,saved.id);
       assert.equal(await countOutbox(db),1);
+      historyReply = null;
       active = {save,push:0,read:0,extra:0,calls:0};
       const before = performance.now();
       const result = await engine.syncNow(1);
@@ -99,13 +123,30 @@ for (const [size,history] of [[10000,0],[50000,100],[100000,100],[100000,10000]]
       assert.equal(result.retried+result.rejected+result.review,0);
       assert.equal(await countOutbox(db),0);
       assert.equal(active.extra,0);
-      assert.equal(active.calls,delta ? 2 : 3);
+      assert.equal(active.calls,delta || bundledControl ? 2 : 3);
+      if (versioned && delta) {
+        assert.equal(historyReply.history_unchanged,true);
+        assert.equal(historyReply.subscription_history,undefined);
+      } else {
+        assert.equal(historyReply.subscription_history.live_ids.length,history);
+      }
+      historyBytes[delta ? "delta" : "control"] += Buffer.byteLength(JSON.stringify(historyReply));
       const {push,read} = active;
       logs[delta ? "delta" : "control"].push({save,push,read,local:total-push-read,total});
       active = null;
     }
     await checkHistory();
     assert.equal(await verify(pg,db,size+200),opening-200*123);
-    t.diagnostic(JSON.stringify({size,history,control:summarize(logs.control),delta:summarize(logs.delta)}));
+    if (versioned && history) {
+      delta = true;
+      await pg.admin.exec("DELETE FROM subscription_occurrences WHERE id=1");
+      assert.equal((await engine.syncNow(1)).error,null);
+      assert.equal(historyReply.history_unchanged,false);
+      assert.equal(historyReply.subscription_history.live_ids.length,history-1);
+      assert.equal(await db.get("select id from subscription_occurrences where id=1"),null);
+      assert.equal((await engine.syncNow(1)).error,null);
+      assert.equal(historyReply.history_unchanged,true);
+    }
+    t.diagnostic(JSON.stringify({size,history,historyMode,historyBytes,control:summarize(logs.control),delta:summarize(logs.delta)}));
   });
 }

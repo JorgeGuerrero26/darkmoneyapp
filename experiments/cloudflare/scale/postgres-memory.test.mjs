@@ -149,3 +149,64 @@ test("PostgreSQL 16 with 500 MiB, paired incremental reads at the same snapshot"
   assert.deepEqual(results.map(r=>[r.candidate,r.n]),[[false,100],[true,100]]);
   t.diagnostic(JSON.stringify({before,after:memory(id),results}));
 });
+
+test("PostgreSQL 16 with 500 MiB, versioned subscription history",async t => {
+  const {id,sql} = await preparePostgres(t);
+  sql(await migration("20261231160000_pull_changes_delta.sql"));
+  sql(await migration("20261231164600_subscription_history_versions.sql"));
+  sql(`INSERT INTO subscriptions(workspace_id) VALUES(1),(2);
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
+      SELECT 1,'2024-01-01'::date+i,19.29 FROM generate_series(1,10000) i;
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(2,'2024-01-01',999.99);
+    VACUUM ANALYZE subscription_occurrences;`);
+  const before = memory(id);
+  const results = JSON.parse(sql(`${asUser}
+    CREATE TEMP TABLE samples(versioned boolean, elapsed double precision, bytes int);
+    DO $$
+    DECLARE
+      cursors jsonb; original jsonb; fast jsonb; marker text; response jsonb;
+      started timestamptz; versioned boolean; elapsed_ms double precision;
+    BEGIN
+      SELECT jsonb_object_agg(table_name,jsonb_build_object('since',now(),'after_id',0)) INTO cursors FROM public.sync_tables;
+      SELECT cursors || jsonb_build_object(
+        'movements',jsonb_build_object('since',updated_at,'after_id',id),
+        'subscription_occurrences',jsonb_build_object('since',now(),'after_id',0))
+        INTO cursors FROM public.movements WHERE id=99999;
+      fast := public.pull_changes_with_history(1,cursors,NULL,1000,NULL);
+      original := public.pull_changes_delta(1,cursors,NULL,1000,true);
+      marker := fast->>'history_token';
+      IF marker IS NULL OR (fast-'history_token'-'history_unchanged') IS DISTINCT FROM original OR
+          jsonb_array_length(original#>'{subscription_history,live_ids}') IS DISTINCT FROM 10000 OR
+          jsonb_array_length(original#>'{tables,movements,rows}') IS DISTINCT FROM 1 THEN
+        RAISE EXCEPTION 'Invalid initial history';
+      END IF;
+      FOR i IN 1..101 LOOP
+        FOR j IN 1..2 LOOP
+          versioned := (i%2=0) = (j=1);
+          started := clock_timestamp();
+          IF versioned THEN
+            response := public.pull_changes_with_history(1,cursors,NULL,1000,marker);
+            fast := response;
+          ELSE
+            response := public.pull_changes_delta(1,cursors,NULL,1000,true);
+            original := response;
+          END IF;
+          elapsed_ms := extract(epoch FROM clock_timestamp()-started)*1000;
+          IF i>1 THEN INSERT INTO samples VALUES(versioned,elapsed_ms,octet_length(response::text)); END IF;
+        END LOOP;
+        IF (fast->>'history_token') IS DISTINCT FROM marker OR (fast->>'history_unchanged') IS DISTINCT FROM 'true'
+           OR fast ? 'subscription_history' OR (fast-'history_token'-'history_unchanged') IS DISTINCT FROM (original-'subscription_history')
+           OR jsonb_array_length(original#>'{subscription_history,live_ids}') IS DISTINCT FROM 10000 THEN
+          RAISE EXCEPTION 'Inconsistent versioned history';
+        END IF;
+      END LOOP;
+    END $$;
+    SELECT json_agg(r ORDER BY versioned) FROM (
+      SELECT versioned,count(*) n,sum(bytes) bytes,percentile_cont(.5) WITHIN GROUP (ORDER BY elapsed) AS median,
+             percentile_disc(.95) WITHIN GROUP (ORDER BY elapsed) AS p95
+      FROM samples GROUP BY versioned
+    ) r;`));
+  assert.deepEqual(results.map(r=>[r.versioned,r.n]),[[false,100],[true,100]]);
+  assert.ok(results[1].bytes < results[0].bytes);
+  t.diagnostic(JSON.stringify({before,after:memory(id),results}));
+});
