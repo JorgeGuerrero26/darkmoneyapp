@@ -4,6 +4,8 @@ Para medir el cliente actual frente a la conciliación opcional, seguir la [repr
 
 Para separar el guardado, envío, lectura y confirmación en el mismo motor, usar los [comandos del ensayo de confirmación](../../docs/cloudflare/confirmacion-supabase.md#reproducción). El control de PostgreSQL 16 necesita la imagen local de Docker.
 
+Para contrastar la omisión de identificadores de pagos frente a las lecturas separadas y conjuntas, consultar la [prueba de versiones del historial](../../docs/cloudflare/historial-suscripciones.md#reproducción). El selector del experimento es independiente de la configuración de Expo.
+
 Solo datos sintéticos. Node 26.12.1 y npm 11.20.0 en Windows, con dependencias del proyecto móvil instaladas. Desde DarkMoneyApp ejecutar
 
 ```sh

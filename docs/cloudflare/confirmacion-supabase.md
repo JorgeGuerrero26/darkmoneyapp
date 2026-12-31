@@ -4,6 +4,8 @@
 
 **Decisión.** La lectura conjunta reduce de tres a dos las llamadas necesarias para confirmar cada gasto en la prueba. En la última serie el p95 de confirmación con 100.000 movimientos y 100 pagos bajó un 43,2 %. Con 10.000 pagos bajó un 14,5 %. El caso más grande no alcanza el 30 % exigido y aún falta probar la experiencia completa en dispositivos. Se mantiene la configuración anterior por defecto y se aplaza el cambio de servicio.
 
+**Revisión posterior.** El [ensayo de versiones del historial](historial-suscripciones.md) aborda el caso de 10.000 pagos con una comprobación por suscripción. Las mediciones de este documento quedan como referencia anterior.
+
 ## Qué cambió
 
 Al medir 100 confirmaciones de forma secuencial con 100.000 movimientos, la descarga de las tablas directas ocupó de media 3,34 ms de los 6,86 ms del ciclo. El envío ocupó 1,58 ms, el historial de suscripciones 1,07 ms y la parte restante del motor 0,87 ms. El primer cambio se centró en la lectura.
