@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import "tsx/cjs";
 import { server } from "./server.mjs";
+import { write } from "./write.mjs";
 import { writableTables } from "./columns.mjs";
 
 const require = createRequire(import.meta.url);
@@ -74,6 +75,58 @@ test("parallel reservations, stale devices, replay, validation and scoped writes
   await db.prepare("INSERT INTO accounts(workspace_id,id,name) VALUES(1,1000,'old')").run();
   await db.prepare("DELETE FROM accounts WHERE id=1000").run();
   assert.deepEqual(await b.reserveIds(1,"accounts",1), [1001]);
+});
+
+test("single transfers check both accounts, workspace, key and receipt in two D1 calls", async t => {
+  const { uid, a, b, db, metrics, addMember, transportFor } = await setup(t);
+  await db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'second')").run();
+  const fields = { ...move, movement_type: "transfer", destination_amount: "2.50",
+    destination_account_id: 3, client_dedupe_key: "mobile" };
+  const op = insert("movements", 1, fields);
+  const [first] = await a.pushBatch([op]);
+  assert.equal(first.status, "applied");
+  assert.equal(metrics.at(-1).dbCalls, 2);
+  assert.equal(metrics.at(-1).queries, 4);
+  assert.equal((await b.pushBatch([op]))[0].replayed, true);
+  assert.equal(metrics.at(-1).dbCalls, 1);
+  assert.equal(metrics.at(-1).written, 0);
+  const [again] = await b.pushBatch([insert("movements", 2, fields)]);
+  assert.equal(again.status, "noop");
+  assert.equal(again.row_id, 1);
+  assert.equal(metrics.at(-1).dbCalls, 2);
+  const [bad] = await a.pushBatch([insert("movements", 2, { ...fields, destination_account_id: 2 })]);
+  assert.equal(bad.code, "dependency");
+  assert.equal(metrics.at(-1).written, 0);
+  const other = randomUUID();
+  await addMember(2, other);
+  const separate = { ...op, workspace_id: 2, row_id: 2, fields: { ...move, client_dedupe_key: "mobile", source_account_id: 2 } };
+  const [created] = await transportFor(other).pushBatch([separate]);
+  assert.equal(created.status, "applied");
+  assert.equal(created.row.workspace_id, 2);
+  await db.prepare("UPDATE workspace_members SET role='viewer' WHERE user_id=?").bind(uid).run();
+  await assert.rejects(b.pushBatch([op]), /403/);
+  await assert.rejects(b.pushBatch([{ ...op, group_id: randomUUID(), group_size: 2 }]), /403/);
+  await assert.rejects(b.pushBatch([{ ...op, op_id: null }]), /403/);
+  assert.equal((await db.prepare("SELECT count(*) n FROM movements").first()).n, 2);
+});
+
+test("permission withdrawn after the initial read aborts the write and its receipt", async t => {
+  const { uid, db } = await setup(t);
+  let batches = 0;
+  const ctx = {
+    ws: 1, uid, sql: (statement, ...args) => db.prepare(statement).bind(...args),
+    db: { async batch(statements) {
+      batches++;
+      await db.prepare("DELETE FROM workspace_members WHERE user_id=?").bind(uid).run();
+      return db.batch(statements);
+    } },
+  };
+  await assert.rejects(write(ctx, "push_batch", { ops: [insert("movements", 1, move)] }),
+    error => error.status === 403);
+  assert.equal(batches, 1);
+  for (const table of ["movements", "sync_applied_ops", "revisions"]) {
+    assert.equal((await db.prepare("SELECT count(*) n FROM " + table).first()).n, 0);
+  }
 });
 
 test("D1 batch rolls back actual SQL errors at every position, business errors and receipts", async t => {

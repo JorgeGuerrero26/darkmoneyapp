@@ -8,7 +8,11 @@ const review = {
   movements: ["posted","source_amount","destination_amount","source_account_id","destination_account_id","fx_rate","occurred_at"],
   obligations: ["active","principal_amount","counterparty_id","currency_code"],
 };
-const canWrite = "EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member'))";
+const movementCore = ["movement_type","source_amount","destination_amount","source_account_id","destination_account_id",
+  "fx_rate","occurred_at","obligation_id","subscription_id"];
+const duplicateFields = ["id","status", ...movementCore].map(k => "d." + k).join(",");
+const writerRoles = "('owner','admin','member')";
+const canWrite = "EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=? AND role IN " + writerRoles + ")";
 
 function reservation({ sql, uid, ws }, table, count) {
   check(writableTables.includes(table) && id(count) && count <= 500);
@@ -81,26 +85,50 @@ function nextStamp(previous) {
     : utc(new Date(Date.parse(previous) + 1).toISOString());
 }
 
+// Read the revision and the caller's receipts in the same authorized snapshot.
+// A single movement can also check its references here. Groups keep the ordered
+// checks below because a preceding operation can change any of those rows.
+async function writeState({ sql, ws, uid }, ops) {
+  const [op] = ops;
+  const singleInsert = ops.length === 1 && op.table === "movements" && op.kind === "insert" && object(op.fields);
+  const refs = singleInsert ? Object.entries(parents).filter(([name]) =>
+    Object.hasOwn(columns.movements, name) && id(op.fields[name])) : [];
+  const key = singleInsert && typeof op.fields.client_dedupe_key === "string" ? op.fields.client_dedupe_key : null;
+  // Only catalog constants become SQL identifiers. Values always use bindings.
+  const dependencies = refs.map(([, table]) =>
+    "EXISTS(SELECT 1 FROM " + table + " p WHERE p.workspace_id=m.workspace_id AND p.id=?)");
+  const { results } = await sql(`
+    SELECT r.version,r.stamp,o.op_id,o.signature,o.result,
+      ${dependencies.join(" AND ") || "1"} AS valid_refs ${key === null ? "" : "," + duplicateFields}
+    FROM workspace_members m
+    LEFT JOIN revisions r ON r.ws=m.workspace_id
+    LEFT JOIN sync_applied_ops o ON o.workspace_id=m.workspace_id AND o.user_id=m.user_id
+      AND o.op_id IN (${ops.map(() => "?")})
+    ${key === null ? "" : "LEFT JOIN movements d ON d.workspace_id=m.workspace_id AND d.client_dedupe_key=?"}
+    WHERE m.workspace_id=? AND m.user_id=? AND m.role IN ${writerRoles}`,
+    ...refs.map(([name]) => op.fields[name]), ...ops.map(o => o.op_id),
+    ...(key === null ? [] : [key]), ws, uid,
+  ).all();
+  check(results.length, 403);
+  return { revision: results[0], receipts: results.filter(r => r.op_id != null),
+    singleInsert, duplicate: results[0].id == null ? null : results[0] };
+}
+
 // One optimistic revision per workspace. A failed compare, constraint or receipt aborts the whole D1 batch.
 async function commit(ctx, ops, attempt = 0) {
   const { ws, uid, db, sql } = ctx;
+  const { revision: old, receipts, singleInsert, duplicate } = await writeState(ctx, ops);
   const signatures = await Promise.all(ops.map(signature));
-  const [version, receipts] = await db.batch([
-    sql("SELECT version,stamp FROM revisions WHERE ws=?", ws),
-    sql(`SELECT * FROM sync_applied_ops WHERE user_id=? AND workspace_id=? AND op_id IN (${ops.map(() => "?")})`,
-      uid, ws, ...ops.map(o => o.op_id)),
-  ]);
-  const old = version.results[0];
-  const stamp = nextStamp(old?.stamp);
-  if (receipts.results.length) {
-    const saved = ops.map(op => receipts.results.find(r => r.op_id === op.op_id));
+  const stamp = nextStamp(old.stamp);
+  if (receipts.length) {
+    const saved = ops.map(op => receipts.find(r => r.op_id === op.op_id));
     if (saved.some((r, i) => r?.signature !== signatures[i])) return failure(ops, "invalid_op");
     return saved.map(r => decode(r, true));
   }
   const statements = [sql(`INSERT INTO revisions(ws,version,stamp)
     VALUES(?,CASE WHEN COALESCE((SELECT version FROM revisions WHERE ws=?),0)=? AND ${canWrite}
     THEN ? ELSE -1 END,?) ON CONFLICT(ws) DO UPDATE SET version=excluded.version,stamp=excluded.stamp`,
-    ws, ws, old?.version ?? 0, ws, uid, (old?.version ?? 0) + 1, stamp)];
+    ws, ws, old.version ?? 0, ws, uid, (old.version ?? 0) + 1, stamp)];
   const planned = new Map();
   const positions = [];
   const paid = new Map();
@@ -153,8 +181,12 @@ async function commit(ctx, ops, attempt = 0) {
       }
     } else {
       if (kind === "update" && !row) return bad("row_not_found");
-      for (const [name, value] of Object.entries(fields)) {
-        if (parents[name] && value != null && !await current(parents[name], value)) return bad("dependency");
+      if (singleInsert) {
+        if (!old.valid_refs) return bad("dependency");
+      } else {
+        for (const [name, value] of Object.entries(fields)) {
+          if (parents[name] && value != null && !await current(parents[name], value)) return bad("dependency");
+        }
       }
       if (table === events) {
         const obligation = await current("obligations", fields.obligation_id ?? 0);
@@ -180,11 +212,11 @@ async function commit(ctx, ops, attempt = 0) {
         }
       }
       if (kind === "insert" && table === "movements" && fields.client_dedupe_key != null) {
-        const prev = await sql("SELECT * FROM movements WHERE workspace_id=? AND client_dedupe_key=?", ws, fields.client_dedupe_key).first();
+        const prev = singleInsert ? duplicate : await sql(
+          "SELECT " + duplicateFields + " FROM movements d WHERE d.workspace_id=? AND d.client_dedupe_key=?",
+          ws, fields.client_dedupe_key).first();
         if (prev) {
-          const core = ["movement_type","source_amount","destination_amount","source_account_id","destination_account_id",
-            "fx_rate","occurred_at","obligation_id","subscription_id"];
-          if (core.some(k => (fields[k] ?? null) !== prev[k]) || (fields.status ?? "posted") !== prev.status) {
+          if (movementCore.some(k => (fields[k] ?? null) !== prev[k]) || (fields.status ?? "posted") !== prev.status) {
             return bad("duplicate");
           }
           result.status = "noop";
@@ -239,7 +271,6 @@ async function commit(ctx, ops, attempt = 0) {
   } catch (err) {
     const message = String(err);
     if (/version\s*>=\s*0/.test(message) && attempt < 5) {
-      await member(ctx, true);
       return commit(ctx, ops, attempt + 1);
     }
     if (/FOREIGN KEY|dependency/.test(message)) return failure(ops, "dependency");
@@ -250,16 +281,20 @@ async function commit(ctx, ops, attempt = 0) {
 }
 
 export async function write(ctx, path, body) {
-  await member(ctx, true);
+  if (path !== "push_batch") await member(ctx, true);
   if (path === "reserve_id_blocks") return reserveBlocks(ctx, body.counts);
   if (path === "reserve_ids") {
     return reservedIds(await reservation(ctx, body.table, body.count).first(), body.count);
   }
   const { ops } = body;
-  check(path === "push_batch" && Array.isArray(ops) && ops.length > 0 && ops.length <= 100);
-  check(ops.every(op => object(op) && op.workspace_id === ctx.ws && uuid(op.op_id)
-    && (op.group_id == null || uuid(op.group_id))));
-  check(new Set(ops.map(op => op.op_id)).size === ops.length);
+  const valid = path === "push_batch" && Array.isArray(ops) && ops.length > 0 && ops.length <= 100 &&
+    ops.every(op => object(op) && op.workspace_id === ctx.ws && uuid(op.op_id) &&
+      (op.group_id == null || uuid(op.group_id))) &&
+    new Set(ops.map(op => op.op_id)).size === ops.length;
+  if (!valid) {
+    await member(ctx, true);
+    check(false);
+  }
   const groups = new Map();
   for (const op of ops) {
     const key = op.group_id ?? Symbol();
@@ -270,8 +305,10 @@ export async function write(ctx, path, body) {
   for (const group of groups.values()) {
     const { group_size: size, group_id: gid } = group[0];
     const invalid = gid && (!id(size) || size < 2 || size > 10 || group.some(o => o.group_size !== size));
-    const results = invalid ? failure(group, "invalid_op") :
-      gid && size !== group.length ? failure(group, "group_incomplete") : await commit(ctx, group);
+    const error = invalid ? "invalid_op" : gid && size !== group.length ? "group_incomplete" : null;
+    // Rejected group envelopes do not pass through writeState.
+    if (error) await member(ctx, true);
+    const results = error ? failure(group, error) : await commit(ctx, group);
     for (const r of results) byId.set(r.op_id, r);
   }
   return ops.map(op => byId.get(op.op_id));
