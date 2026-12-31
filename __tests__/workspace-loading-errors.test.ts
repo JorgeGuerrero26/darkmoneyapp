@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { offlineRuntime } from "../lib/offline/instance";
 
 const mockFrom = jest.fn();
 const mockUseQuery = jest.fn();
@@ -203,6 +204,60 @@ describe("fetchWorkspaceSnapshot", () => {
     const snapshot = await fetchWorkspaceSnapshot("user-1", 7);
     expect(snapshot.counterpartyPostedMovements).toBeUndefined();
     expect(snapshot.catalogHistoryErrors?.contacts).toEqual(expect.any(String));
+  });
+
+  describe("catálogos de la copia local", () => {
+    const access = {
+      workspace_members: { data:[{ workspace_id:7,role:"owner" }],error:null },
+      workspaces: { data:[{ id:7, name:"Prueba", base_currency_code:"PEN" }],error:null },
+    };
+    const categories = [
+      { id:2, name:"B", workspace_id:7, sort_order:2, updated_at:"2026-12-01" },
+      { id:1, name:"A", workspace_id:7, sort_order:1, updated_at:"2026-12-01" },
+    ];
+    const catalogs = ["accounts","categories","counterparties","subscriptions","recurring_income"];
+    beforeEach(() => {
+      arrangeSnapshotQueries(access);
+      jest.spyOn(offlineRuntime,"canReadLocal").mockReturnValue(true);
+      jest.spyOn(offlineRuntime,"ownsLocalMirror").mockImplementation((uid,ws) => uid === "user-1" && ws === 7);
+      jest.spyOn(offlineRuntime,"listRows").mockImplementation(async (_ws,table) =>
+        table === "categories" ? categories : []);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it("omite los cinco catálogos hidratados, conserva saldos, membresías y orden local", async () => {
+      const snapshot = await fetchWorkspaceSnapshot("user-1",7);
+      const tables = mockFrom.mock.calls.map(([table]) => table);
+      expect(tables.filter(table => catalogs.includes(table))).toEqual([]);
+      expect(tables).toEqual(expect.arrayContaining([
+        "workspace_members","workspaces","v_account_balances","v_counterparty_summary","v_latest_exchange_rates",
+      ]));
+      expect(tables).toHaveLength(5);
+      expect(snapshot.categories.map(c => c.id)).toEqual([1,2]);
+    });
+
+    it("consulta únicamente las tablas sin hidratar o ilegibles y acepta una tabla local vacía", async () => {
+      jest.mocked(offlineRuntime.listRows).mockImplementation(async (_ws,table) => {
+        if (table === "categories") throw Error("SQLite unavailable");
+        return table === "accounts" ? null : [];
+      });
+      arrangeSnapshotQueries({ ...access, categories:{ data:categories,error:null } });
+      const snapshot = await fetchWorkspaceSnapshot("user-1",7);
+      const tables = mockFrom.mock.calls.map(([table]) => table);
+      expect(tables.filter(table => catalogs.includes(table)).sort()).toEqual(["accounts","categories"]);
+      expect(snapshot.categories).toHaveLength(2);
+    });
+
+    it("bloquea el cambio de identidad, la revocación y las filas ajenas", async () => {
+      await expect(fetchWorkspaceSnapshot("user-2",7)).rejects.toThrow("sesión");
+      arrangeSnapshotQueries();
+      await expect(fetchWorkspaceSnapshot("user-1",7)).rejects.toThrow("acceso");
+      arrangeSnapshotQueries(access);
+      jest.mocked(offlineRuntime.listRows).mockResolvedValue([{ id:5,workspace_id:9,updated_at:"2026-12-01" }]);
+      await expect(fetchWorkspaceSnapshot("user-1",7)).rejects.toThrow("otro espacio");
+      jest.mocked(offlineRuntime.ownsLocalMirror).mockReturnValueOnce(true).mockReturnValue(false);
+      await expect(fetchWorkspaceSnapshot("user-1",7)).rejects.toThrow("sesión");
+    });
   });
 
   it("ya no pide obligaciones ni presupuestos: eso vive en la query diferida", async () => {

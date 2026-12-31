@@ -6,7 +6,7 @@ import type { WorkspaceInvitationStatus } from "../../types/domain";
 
 import { UNIVERSAL_LINK_HOST } from "../../constants/config";
 import { supabase, supabaseAnonKey, supabaseUrl } from "../../lib/supabase";
-import { selectLabAccounts } from "./lab-accounts";
+import { accountReader, selectLabAccounts } from "./lab-accounts";
 import { SAVE_CEILING_MS } from "../../lib/fetch-timeout-budget";
 import { withTimeout } from "../../lib/promise-utils";
 import { STALE, queryClient, recoverSession } from "../../lib/query-client";
@@ -922,6 +922,36 @@ export async function fetchWorkspaceSnapshot(
 ): Promise<WorkspaceSnapshot> {
   if (!supabase) throw new Error("Supabase no está configurado.");
 
+  const reader = supabase;
+  const lab = {
+    development: typeof __DEV__ !== "undefined" && __DEV__,
+    url: supabaseUrl,
+    spaces: process.env.EXPO_PUBLIC_D1_LAB_SPACES,
+  };
+  const localAtStart = offlineRuntime.canReadLocal(activeWorkspaceId);
+  function checkMirrorOwner() {
+    if ((localAtStart || offlineRuntime.canReadLocal(activeWorkspaceId)) &&
+        !offlineRuntime.ownsLocalMirror(userId, activeWorkspaceId)) {
+      throw new Error("Cambió la sesión o el espacio durante la carga.");
+    }
+  }
+  checkMirrorOwner();
+  async function catalog<T>(
+    table: "accounts" | "categories" | "counterparties" | "subscriptions" | "recurring_income",
+    remote: () => PromiseLike<T>,
+  ) {
+    // La comparación D1 necesita su referencia de PostgreSQL aun con SQLite disponible.
+    if (localAtStart && !(table === "accounts" && accountReader(lab, activeWorkspaceId) === "d1")) {
+      const local = await offlineRuntime.listRows(activeWorkspaceId, table).catch(() => null);
+      checkMirrorOwner();
+      if (local !== null) {
+        if (local.some(row => row.workspace_id !== activeWorkspaceId)) throw new Error("Copia local de otro espacio.");
+        const data: Record<string, unknown>[] = local;
+        return { data, error: null };
+      }
+    }
+    return remote();
+  }
   const readHistory = createCatalogHistoryReader(supabase, activeWorkspaceId);
   const [
     membershipsResult,
@@ -943,42 +973,42 @@ export async function fetchWorkspaceSnapshot(
       .select("workspace_id, role, is_default_workspace, joined_at")
       .eq("user_id", userId),
     supabase.from("workspaces").select("id, owner_user_id, name, kind, base_currency_code, description, is_archived"),
-    supabase
+    catalog("accounts", () => reader
       .from("accounts")
       .select("id, workspace_id, name, type, currency_code, opening_balance, include_in_net_worth, color, icon, is_archived, sort_order, institution_code, statement_day, payment_day, credit_limit, created_at, updated_at")
       .eq("workspace_id", activeWorkspaceId)
-      .order("sort_order", { ascending: true }),
+      .order("sort_order", { ascending: true })),
     supabase
       .from("v_account_balances")
       .select("account_id, workspace_id, current_balance")
       .eq("workspace_id", activeWorkspaceId),
-    supabase
+    catalog("categories", () => reader
       .from("categories")
       .select("id, workspace_id, name, kind, parent_id, color, icon, sort_order, is_system, is_active, is_pinned, default_spend_type_id, created_at, updated_at")
       .eq("workspace_id", activeWorkspaceId)
       .order("sort_order", { ascending: true })
-      .order("name", { ascending: true }),
-    supabase
+      .order("name", { ascending: true })),
+    catalog("counterparties", () => reader
       .from("counterparties")
       .select("id, workspace_id, name, type, is_archived, is_pinned, phone, email, document_number, notes")
       .eq("workspace_id", activeWorkspaceId)
       .order("is_archived", { ascending: true })
       .order("is_pinned", { ascending: false })
-      .order("name", { ascending: true }),
+      .order("name", { ascending: true })),
     supabase
       .from("v_counterparty_summary")
       .select("workspace_id, counterparty_id, roles, receivable_count, receivable_principal_total, receivable_pending_total, payable_count, payable_principal_total, payable_pending_total, net_pending_amount, movement_count, inflow_total, outflow_total, net_flow_amount, last_activity_at")
       .eq("workspace_id", activeWorkspaceId),
-    supabase
+    catalog("subscriptions", () => reader
       .from("subscriptions")
       .select("id, workspace_id, name, vendor_party_id, account_id, category_id, currency_code, amount, frequency, interval_count, day_of_month, day_of_week, start_date, next_due_date, end_date, status, remind_days_before, auto_create_movement, description, notes, is_pinned")
       .eq("workspace_id", activeWorkspaceId)
-      .order("next_due_date", { ascending: true }),
-    supabase
+      .order("next_due_date", { ascending: true })),
+    catalog("recurring_income", () => reader
       .from("recurring_income")
       .select("id, workspace_id, name, payer_party_id, account_id, category_id, currency_code, amount, gross_amount, deductions, scheduled_changes, frequency, interval_count, day_of_month, day_of_week, start_date, next_expected_date, end_date, status, remind_days_before, description, notes, is_pinned")
       .eq("workspace_id", activeWorkspaceId)
-      .order("next_expected_date", { ascending: true }),
+      .order("next_expected_date", { ascending: true })),
     readHistory("subscription_id").catch((error: unknown) => ({ data: [], error })),
     readHistory("category_id").catch((error: unknown) => ({ data: [], error })),
     readHistory("counterparty_id").catch((error: unknown) => ({ data: [], error })),
@@ -1050,12 +1080,7 @@ export async function fetchWorkspaceSnapshot(
     }),
   );
 
-  const reader = supabase;
-  const accountRows = await selectLabAccounts({
-    development: typeof __DEV__ !== "undefined" && __DEV__,
-    url: supabaseUrl,
-    spaces: process.env.EXPO_PUBLIC_D1_LAB_SPACES,
-  }, activeWorkspaceId, accountsResult.data ?? [], async body => {
+  const accountRows = await selectLabAccounts(lab, activeWorkspaceId, accountsResult.data ?? [], async body => {
     const { data, error } = await reader.functions.invoke("pull_changes", { body });
     if (error) throw new Error("No se pudo comprobar la réplica local de cuentas.");
     return data;
@@ -1136,6 +1161,12 @@ export async function fetchWorkspaceSnapshot(
         exchangeRates,
       ),
   );
+
+  checkMirrorOwner();
+  if ((localAtStart || offlineRuntime.canReadLocal(activeWorkspaceId)) &&
+      (!memberWorkspaceIds.has(activeWorkspaceId) || !activeWsRow)) {
+    throw new Error("No se pudo confirmar el acceso al espacio.");
+  }
 
   // budgets y obligations NO se piden aquí: viven en `fetchWorkspaceDeferred` y se mergean
   // en `useWorkspaceSnapshotQuery`. Mantenerlos fuera del primer render es el punto del split.

@@ -458,6 +458,12 @@ export class OfflineRuntime {
     );
   }
 
+  /** Una carga iniciada con otro usuario no debe reutilizar esta copia, aunque comparta espacio. */
+  ownsLocalMirror(userId: string, workspaceId: number): boolean {
+    return this.canReadLocal(workspaceId) && this.userId === userId &&
+      this.config.enabled && this.config.userId === userId && this.config.workspaceId === workspaceId;
+  }
+
   listMovements(workspaceId: number, filters: MovementFilters, page: number, pageSize: number): Promise<LocalMovementPage> {
     return listMovementRecords(this.requireDb(), workspaceId, filters, page, pageSize);
   }
