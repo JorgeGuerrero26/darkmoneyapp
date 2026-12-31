@@ -67,19 +67,24 @@ export function api(sync, accountsOnly = false) {
       const route = new URL(req.url).pathname.slice(1);
       const path = accountsOnly && route === "functions/v1/pull_changes" ? "pull_changes" : route;
       if (accountsOnly) check(path === "pull_changes",403);
-      const totals = { queries: 0, read: 0, written: 0 };
+      const totals = { dbCalls: 0, queries: 0, read: 0, written: 0 };
       const count = result => {
         totals.queries++;
         totals.read += result.meta.rows_read;
         totals.written += result.meta.rows_written;
         return result;
       };
+      // One call to the D1 binding can contain multiple SQL statements.
+      const execute = async run => {
+        totals.dbCalls++;
+        return run();
+      };
       const sql = (query, ...args) => {
         const raw = env.DB.prepare(query).bind(...args);
-        const all = async () => count(await raw.all());
-        return { raw, all, run: async () => count(await raw.run()), first: async () => (await all()).results[0] ?? null };
+        const all = async () => count(await execute(() => raw.all()));
+        return { raw, all, run: async () => count(await execute(() => raw.run())), first: async () => (await all()).results[0] ?? null };
       };
-      const db = { batch: async statements => (await env.DB.batch(statements.map(s => s.raw))).map(count) };
+      const db = { batch: async statements => (await execute(() => env.DB.batch(statements.map(s => s.raw)))).map(count) };
       const ctx = { sql, db, uid, ws: body.ws };
       const data = await (["summary", "shared", "get_file", "put_file"].includes(path)
         ? resources(ctx, path, body) : sync(ctx, path, body));

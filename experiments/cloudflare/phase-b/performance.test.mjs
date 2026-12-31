@@ -142,10 +142,17 @@ async function measure(t,http,grouped = false) {
     const totals = { backend,requests:metrics.length,paths:{} };
     for (const item of metrics) totals.paths[item.path] = (totals.paths[item.path] ?? 0) + 1;
     for (const key of keys) totals[key] = metrics.reduce((sum,m) => sum+m[key],0);
+    if (backend === "D1") {
+      totals.dbCallsByPath = {};
+      for (const {path,dbCalls} of metrics) {
+        assert.ok(Number.isSafeInteger(dbCalls) && dbCalls > 0);
+        totals.dbCallsByPath[path] = (totals.dbCallsByPath[path] ?? 0) + dbCalls;
+      }
+    }
     t.diagnostic(JSON.stringify(totals));
     return totals.paths;
   }
-  const paths = report("D1",d.metrics,["queries","read","written","sent","received"]);
+  const paths = report("D1",d.metrics,["dbCalls","queries","read","written","sent","received"]);
   if (http) assert.deepEqual(report("PG",pgMetrics,["sent","received"]),paths);
   assert.equal(paths.reserve_ids ?? 0,grouped ? 0 : N * 14);
   assert.equal(paths.reserve_id_blocks ?? 0,grouped ? N : 0);
