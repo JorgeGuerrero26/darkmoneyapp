@@ -11,6 +11,7 @@ import {
   type OutboxOp,
 } from "./outbox";
 import { addPoolIds, idsToReserve } from "./id-pool";
+import { historyRead, installHistoryInvalidation, readHistoryToken, writeHistoryToken, type HistoryRead } from "./subscription-history";
 import {
   deleteMirrorRows,
   getServerShapedRow,
@@ -20,7 +21,7 @@ import {
 } from "./movement-store";
 import { MIRRORED_TABLES, DIRECT_MIRRORED_TABLES, WRITABLE_RESOURCE_TABLES, isMirroredTable, migrate, type MirroredTable } from "./schema";
 import type { SqlDriver, SqlExecutor } from "./sql-driver";
-import type { PullCursor, PushOp, PushResult, SubscriptionOccurrencePull, SyncChange, SyncReport, SyncTransport } from "./sync-types";
+import type { PullCursor, PushOp, PushResult, SyncChange, SyncReport, SyncTransport } from "./sync-types";
 
 const PULL_PAGE_LIMIT = 1000;
 const PUSH_BATCH_LIMIT = 100;
@@ -92,6 +93,7 @@ export class SyncEngine {
     // Una sola vez aunque varias partes lo pidan a la vez (la primera sincronización y la lectura).
     this.starting ??= (async () => {
       await migrate(this.db);
+      if (this.transport.historyVersions) await installHistoryInvalidation(this.db);
       await resetStuckOps(this.db);
     })();
     return this.starting;
@@ -156,8 +158,8 @@ export class SyncEngine {
         // Un fallo al enviar no impide intentar traer cambios; el error se informa al final.
         report.error = error instanceof Error ? error.message : String(error);
       }
-      const history = await this.pull(workspaceId, report);
-      await this.pullSubscriptionHistory(workspaceId, report, history);
+      const history = await this.pull(workspaceId, report, forceReconcile);
+      if (history) await this.pullSubscriptionHistory(workspaceId, report, history);
       await this.reconcileDeletions(workspaceId, report, forceReconcile);
       // Pending rows already own their IDs. Replenishing unused IDs is background
       // work and must not delay delivery of what the user just saved.
@@ -449,15 +451,21 @@ export class SyncEngine {
     return cursors;
   }
 
-  private async pull(workspaceId: number, report: SyncReport): Promise<SubscriptionOccurrencePull | undefined> {
+  private async pull(workspaceId: number, report: SyncReport, force: boolean): Promise<HistoryRead | null> {
     const changed = new Set<string>();
     let complete = false;
-    let history: SubscriptionOccurrencePull | undefined;
+    let history: HistoryRead | null = {};
     let pending = [...DIRECT_MIRRORED_TABLES];
     const seen = new Set<string>();
     for (let page = 0; page < MAX_PULL_PAGES; page++) {
       const cursors = await this.loadCursors(workspaceId);
-      const response = await this.transport.pullChanges(workspaceId, cursors, pending, PULL_PAGE_LIMIT);
+      const eligible = this.transport.historyVersions && page === 0 && !force && report.hydrated &&
+        !report.rejected && !report.error && !report.retried && cursors.subscription_occurrences.since;
+      const proof = eligible ? await readHistoryToken(this.db,workspaceId,this.now()) : null;
+      const sent = proof && !await countOutbox(this.db,workspaceId) ? proof : null;
+      const response = sent
+        ? await this.transport.pullChanges(workspaceId, cursors, pending, PULL_PAGE_LIMIT, sent)
+        : await this.transport.pullChanges(workspaceId, cursors, pending, PULL_PAGE_LIMIT);
       const more: typeof pending = [];
 
       await this.db.transaction(async (tx) => {
@@ -500,7 +508,7 @@ export class SyncEngine {
 
       pending = more;
       if (!pending.length) {
-        history = response.subscription_history;
+        history = await historyRead(this.db,workspaceId,this.now(),response,sent);
         complete = true;
         break;
       }
@@ -511,14 +519,17 @@ export class SyncEngine {
   }
 
   /** Lectura del hijo mediante el padre; un servidor anterior simplemente no ofrece este RPC. */
-  private async pullSubscriptionHistory(workspaceId: number, report: SyncReport, initial?: SubscriptionOccurrencePull): Promise<void> {
+  private async pullSubscriptionHistory(workspaceId: number, report: SyncReport, initial: HistoryRead): Promise<void> {
     if (!this.transport.pullSubscriptionOccurrences) return;
     const table = "subscription_occurrences";
     const seen = new Set<string>();
     let changed = false;
+    let repairing = false;
+    let restart = false;
     for (let page = 0; page < MAX_PULL_PAGES; page++) {
-      const cursor = (await this.loadCursors(workspaceId))[table];
-      const part = page === 0 && initial ? initial
+      const cursor = restart ? {since:null,after_id:0} : (await this.loadCursors(workspaceId))[table];
+      restart = false;
+      const part = page === 0 && initial.page ? initial.page
         : await this.transport.pullSubscriptionOccurrences(workspaceId, cursor, PULL_PAGE_LIMIT);
       if (!part) {
         if (page !== 0) throw new Error("Falta una página del historial de suscripciones.");
@@ -530,21 +541,42 @@ export class SyncEngine {
         throw new Error("Historial de suscripciones inválido.");
       }
       const live = part.has_more ? null : new Set(part.live_ids);
-      if (live && part.rows.some(row => !live.has(Number(row.id)))) {
+      if (live && (live.size !== part.live_ids.length || part.rows.some(row => !live.has(Number(row.id))))) {
         throw new Error("Historial de suscripciones inválido.");
       }
       if (part.has_more) checkContinuation(seen, table, cursor, part);
       await this.db.transaction(async tx => {
+        const stale: number[] = [];
+        if (live) {
+          for (const id of await localIds(tx,table,workspaceId)) {
+            if (!live.delete(id)) stale.push(id);
+          }
+          for (const row of part.rows) live.delete(row.id);
+          // Un traslado puede hacer visible un pago más antiguo que el cursor.
+          // Antes de borrar o avanzar, volver a leer desde el principio una sola vez.
+          if (live.size) {
+            if (repairing || !cursor.since) throw new Error("Faltan pagos en el historial de suscripciones.");
+            restart = true;
+            return;
+          }
+        }
         await upsertMirrorRows(tx, table, part.rows);
         await tx.run("insert or replace into sync_cursors(workspace_id,table_name,since,after_id) values(?,?,?,?)",
           [workspaceId, table, part.next.since, Number(part.next.after_id ?? 0)]);
         if (live) {
-          const stale = (await localIds(tx, table, workspaceId)).filter(id => !live.has(id));
           await deleteMirrorRows(tx, table, stale);
           changed ||= stale.length > 0;
           await tx.run("insert or replace into meta(key,value) values(?,'1')", [`hydrated_table:${workspaceId}:${table}`]);
+          if (page === 0 && initial.token && !await countOutbox(tx,workspaceId)) {
+            await writeHistoryToken(tx,workspaceId,this.now(),initial.token);
+          }
         }
       });
+      if (restart) {
+        repairing = true;
+        seen.clear();
+        continue;
+      }
       changed ||= part.rows.length > 0;
       report.pulledRows += part.rows.length;
       if (!part.has_more) {

@@ -38,6 +38,10 @@ async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
 }
 
 export const supabaseSyncTransport: SyncTransport = {
+  get historyVersions() {
+    return process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA === "1" &&
+      process.env.EXPO_PUBLIC_OFFLINE_SUBSCRIPTION_VERSIONS === "1";
+  },
   async reserveIdBlocks(workspaceId, counts) {
     try {
       const blocks = await rpc<Record<string, (number | string)[]>>("reserve_id_blocks", {
@@ -69,7 +73,8 @@ export const supabaseSyncTransport: SyncTransport = {
     return ids.map(Number);
   },
 
-  async pullChanges(workspaceId: number, cursors: Record<string, PullCursor>, tables: readonly string[], limit: number) {
+  async pullChanges(workspaceId: number, cursors: Record<string, PullCursor>, tables: readonly string[], limit: number,
+    historyToken?: string | null) {
     const args = {
       p_workspace_id: workspaceId,
       p_cursors: cursors,
@@ -80,11 +85,24 @@ export const supabaseSyncTransport: SyncTransport = {
     if (process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA === "1" && tables.length > 1 &&
         tables.some(table => cursors[table]?.since)) {
       try {
-        const result = await rpc<PullResponse>("pull_changes_delta", {
+        let result: PullResponse | undefined;
+        if (process.env.EXPO_PUBLIC_OFFLINE_SUBSCRIPTION_VERSIONS === "1" && cursors.subscription_occurrences?.since) {
+          try {
+            result = await rpc<PullResponse>("pull_changes_with_history", {
+              ...args, p_history_token: historyToken ?? null,
+            });
+            if (!result?.tables) throw new Error("Descarga incremental incompleta.");
+          } catch (error) {
+            const code = (error as { code?: string }).code;
+            if (code !== "PGRST202" && code !== "42883") throw error;
+          }
+        }
+        result ??= await rpc<PullResponse>("pull_changes_delta", {
           ...args, p_with_history: !!cursors.subscription_occurrences?.since,
         });
-        if (!result?.tables || tables.some(table => {
-          const page = result.tables[table];
+        const pages = result?.tables;
+        if (!pages || tables.some(table => {
+          const page = pages[table];
           return !page?.next || typeof page.has_more !== "boolean" || !Array.isArray(page.rows) ||
             page.rows.some(row => Number(row.workspace_id) !== workspaceId);
         })) {

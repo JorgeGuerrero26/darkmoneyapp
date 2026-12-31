@@ -11,6 +11,8 @@ export type PullResponse = {
   server_time: string;
   tables: Record<string, PullPage>;
   subscription_history?: SubscriptionOccurrencePull;
+  history_token?: string | null;
+  history_unchanged?: boolean;
 };
 
 export type PushOp = {
@@ -50,6 +52,7 @@ export type LiveIdSnapshot = {
 };
 
 export interface SyncTransport {
+  readonly historyVersions?: boolean;
   /** null indica que el servidor todavía solo ofrece reserve_ids. */
   reserveIdBlocks?(workspaceId: number, counts: Record<string, number>): Promise<Record<string, number[]> | null>;
   reserveIds(workspaceId: number, table: string, count: number): Promise<number[]>;
@@ -58,6 +61,7 @@ export interface SyncTransport {
     cursors: Record<string, PullCursor>,
     tables: readonly string[],
     limit: number,
+    historyToken?: string | null,
   ): Promise<PullResponse>;
   /** null mantiene el protocolo anterior. Una lista omitida nunca equivale a una lista vacía. */
   liveIdsSince?(workspaceId: number, tables: readonly string[], token: string | null): Promise<LiveIdSnapshot | null>;

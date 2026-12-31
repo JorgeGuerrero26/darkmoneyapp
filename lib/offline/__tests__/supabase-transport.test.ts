@@ -126,3 +126,47 @@ it("uses the incremental RPC only for warm multi-table reads and handles missing
     else process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA = prior;
   }
 });
+
+it("requests versioned history only when enabled and never masks network or access errors", async () => {
+  const before = process.env.EXPO_PUBLIC_OFFLINE_SUBSCRIPTION_VERSIONS;
+  const beforeDelta = process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA;
+  const next = {since:"2026-01-01T02:00:00Z",after_id:2};
+  const page = {rows:[],next,has_more:false};
+  const data = {server_time:next.since,tables:{accounts:page,movements:page}};
+  const token = "a".repeat(64);
+  const read = () => supabaseSyncTransport.pullChanges(1,{accounts:next,subscription_occurrences:next},["accounts","movements"],1000,token);
+  const reply = (value: unknown,code?: string) => mockRpc.mockReturnValueOnce({
+    abortSignal:async () => ({data:value,error:code ? {code} : null}),
+  });
+  try {
+    process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA = "1";
+    process.env.EXPO_PUBLIC_OFFLINE_SUBSCRIPTION_VERSIONS = "0";
+    expect(supabaseSyncTransport.historyVersions).toBe(false);
+    reply(data);
+    await read();
+    expect(mockRpc.mock.calls[0][0]).toBe("pull_changes_delta");
+    process.env.EXPO_PUBLIC_OFFLINE_SUBSCRIPTION_VERSIONS = "1";
+    expect(supabaseSyncTransport.historyVersions).toBe(true);
+    reply({...data,history_unchanged:true,history_token:token});
+    await expect(read()).resolves.toMatchObject({history_unchanged:true});
+    expect(mockRpc).toHaveBeenLastCalledWith("pull_changes_with_history",expect.objectContaining({p_history_token:token}));
+    for (const code of ["42501","08006"]) {
+      reply(null,code);
+      await expect(read()).rejects.toMatchObject({code});
+    }
+    reply(null,"PGRST202");
+    reply(data);
+    await read();
+    expect(mockRpc.mock.calls.slice(-2).map(c=>c[0])).toEqual(["pull_changes_with_history","pull_changes_delta"]);
+    reply(null,"42883");
+    reply(null,"42883");
+    reply(data);
+    await read();
+    expect(mockRpc.mock.calls.slice(-3).map(c=>c[0])).toEqual(["pull_changes_with_history","pull_changes_delta","pull_changes"]);
+  } finally {
+    if (before===undefined) delete process.env.EXPO_PUBLIC_OFFLINE_SUBSCRIPTION_VERSIONS;
+    else process.env.EXPO_PUBLIC_OFFLINE_SUBSCRIPTION_VERSIONS = before;
+    if (beforeDelta===undefined) delete process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA;
+    else process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA = beforeDelta;
+  }
+});

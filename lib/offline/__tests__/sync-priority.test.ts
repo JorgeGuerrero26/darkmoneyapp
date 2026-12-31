@@ -274,7 +274,8 @@ it("consumes bundled history once, continues with the child cursor and rejects i
   const bundle = (history: typeof last) => rpc.pullChanges.mockResolvedValueOnce({
     server_time:since,tables:{},subscription_history:history,
   });
-  rpc.pullSubscriptionOccurrences = jest.fn(async () => last);
+  const child = jest.fn(async () => last);
+  rpc.pullSubscriptionOccurrences = child;
   const ids = () => db.all("select id from subscription_occurrences order by id");
   try {
     bundle(first);
@@ -297,7 +298,18 @@ it("consumes bundled history once, continues with the child cursor and rejects i
     expect((await engine.syncNow(1)).error).toBeNull();
     expect(await ids()).toEqual([{id:2}]);
     expect(rpc.pullSubscriptionOccurrences).toHaveBeenCalledTimes(1);
-    await engine.syncNow(1);
+    child.mockResolvedValueOnce({ ...last, rows:[], live_ids:[2] });
+    expect((await engine.syncNow(1)).error).toBeNull();
     expect(rpc.pullSubscriptionOccurrences).toHaveBeenCalledTimes(2);
+    bundle({ ...last,rows:[],live_ids:[1,2] });
+    child.mockResolvedValueOnce({ ...last, rows:[row(1),row(2)] });
+    expect((await engine.syncNow(1)).error).toBeNull();
+    expect(rpc.pullSubscriptionOccurrences).toHaveBeenLastCalledWith(1,{since:null,after_id:0},1000);
+    expect(await ids()).toEqual([{id:1},{id:2}]);
+    bundle({ ...last,rows:[],live_ids:[3] });
+    child.mockResolvedValueOnce({ ...last, rows:[],live_ids:[3] });
+    expect((await engine.syncNow(1)).error).toMatch(/Faltan pagos/);
+    expect(await ids()).toEqual([{id:1},{id:2}]);
+    expect(rpc.pullSubscriptionOccurrences).toHaveBeenCalledTimes(4);
   } finally { await db.close(); }
 });

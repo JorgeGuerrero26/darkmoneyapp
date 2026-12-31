@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { createRequire } from "node:module";
 import "tsx/cjs";
 import { createTestServer } from "../../../lib/offline/__tests__/helpers/pglite-server.ts";
 import { migration } from "./movement-fixtures.mjs";
@@ -86,4 +87,86 @@ test("history versions follow visible parents, changes and permissions in the sa
   await change("truncate subscription_occurrences",[]);
   await pg.admin.query("delete from workspace_members where user_id=$1",[uid]);
   await assert.rejects(query(marker),{code:"42501"});
+});
+
+const require = createRequire(import.meta.url);
+const { createTestDriver } = require("../../../lib/offline/__tests__/helpers/node-sqlite-driver.ts");
+const { SyncEngine } = require("../../../lib/offline/sync-engine.ts");
+
+test("SQLite rechecks expired versions, repairs moved payments and refuses stale answers",async t => {
+  const { pg,uid,other,read } = await setup(t);
+  const install = user => {
+    const db = createTestDriver();
+    t.after(()=>db.close());
+    const remote = pg.transportFor(user);
+    const sent = [], pages = [];
+    const client = {db,now:Date.now(),sent,pages};
+    client.engine = new SyncEngine({db,now:()=>client.now,transport:{
+      ...remote,historyVersions:true,
+      async pullChanges(ws,cursors,tables,limit,token) {
+        sent.push(token);
+        const result = await read(user,ws,cursors,tables,limit,token);
+        if (client.afterResponse) await client.afterResponse(result);
+        return result;
+      },
+      async pullSubscriptionOccurrences(ws,cursor,limit) {
+        pages.push(cursor);
+        return remote.pullSubscriptionOccurrences(ws,cursor,limit);
+      },
+    }});
+    client.sync = async (ws,force=false) => {
+      const r = await client.engine.syncNow(ws,{forceReconcile:force});
+      assert.equal(r.error,null);
+      return r;
+    };
+    client.rows = ws=>db.all("select id,money_cents from subscription_occurrences where workspace_id=? order by id",[ws]).then(rows=>rows.map(row=>({...row})));
+    return client;
+  };
+  const a = install(uid), b = install(other);
+  await a.sync(1);
+  await b.sync(2);
+  const original = [{id:1,money_cents:1234},{id:2,money_cents:1}];
+  assert.deepEqual(await a.rows(1),original);
+  await a.sync(1);
+  const token = a.sent.at(-1);
+  assert.match(token,/^[0-9a-f]{64}$/);
+  assert.equal(a.pages.length,0);
+  a.now += 299999;
+  await a.sync(1);
+  assert.equal(a.sent.at(-1),token);
+  a.now += 1;
+  await a.sync(1);
+  assert.equal(a.sent.at(-1),undefined);
+  a.now -= 1;
+  await a.sync(1);
+  assert.equal(a.sent.at(-1),undefined);
+  await a.sync(1,true);
+  assert.equal(a.sent.at(-1),undefined);
+  a.afterResponse = result => { result.history_token="0".repeat(64); };
+  assert.match((await a.engine.syncNow(1)).error,/versión/);
+  assert.deepEqual(await a.rows(1),original);
+  a.afterResponse = async result => {
+    assert.equal(result.history_unchanged,true);
+    await a.db.run("delete from subscription_occurrences where id=1");
+  };
+  await a.sync(1);
+  a.afterResponse = null;
+  assert.equal(a.pages.length,2);
+  assert.deepEqual(a.pages.at(-1),{since:null,after_id:0});
+  assert.deepEqual(await a.rows(1),original);
+  await a.sync(1);
+  await pg.admin.exec("update subscription_occurrences set expected_amount=45.06,updated_at=now() where id=1");
+  await a.sync(1);
+  assert.deepEqual(await a.rows(1),[{id:1,money_cents:4506},original[1]]);
+  await pg.admin.exec("update subscriptions set workspace_id=2,updated_at=now() where id=1");
+  await a.sync(1);
+  await b.sync(2);
+  assert.deepEqual(await a.rows(1),[]);
+  assert.deepEqual(await b.rows(2),[{id:1,money_cents:4506},original[1],{id:3,money_cents:99999}]);
+  assert.deepEqual(b.pages.at(-1),{since:null,after_id:0});
+  await pg.admin.exec("delete from subscriptions where id=1");
+  await b.sync(2);
+  assert.deepEqual(await b.rows(2),[{id:3,money_cents:99999}]);
+  await pg.admin.query("delete from workspace_members where user_id=$1",[other]);
+  assert.match((await b.engine.syncNow(2)).error,/member/);
 });
