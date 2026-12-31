@@ -1,5 +1,86 @@
 # B2 · Comparación del motor local y preparación de clientes
 
+## 31 de diciembre · Escritura de movimientos e historial de suscripciones
+
+**Decisión.** Mantener PostgreSQL como único escritor. Al confirmar, el p95 local de D1 fue 18,549 ms frente a 15,497 ms para PostgreSQL, un 19,7 % más lento. El umbral acordado exigía 10,848 ms o menos en este ensayo. La mejora en las consultas con historial poblado no compensa ese resultado.
+
+### Método y alcance
+
+Referencia `b35e37e0`, escritura `69f8e69e` e historial `833245ed`. Se ejecutó el [mismo control](../../experiments/cloudflare/README.md) antes y después con PGlite y Miniflare, HTTP local, SQLite nueva para el arranque y otra persistente para las operaciones posteriores. Se alternó el orden de los motores en cien repeticiones por flujo. Los valores son mediana / p95 en milisegundos. El control de PostgreSQL se repitió sin cambios para mostrar la variación del equipo. Las cuatro filas que siguen a la confirmación son partes de ese mismo ciclo.
+
+|Flujo|PG inicial|D1 inicial|PG de control|D1 optimizado|
+|---|---:|---:|---:|---:|
+|Primera sincronización|27,474 / 41,174|29,287 / 34,986|28,133 / 46,824|28,796 / 45,381|
+|Sincronización en caliente|6,657 / 11,424|8,420 / 11,079|6,562 / 12,650|8,113 / 13,710|
+|Panel local|0,123 / 0,199|0,127 / 0,249|0,126 / 0,225|0,128 / 0,228|
+|Primera página de movimientos|0,208 / 0,380|0,213 / 0,337|0,212 / 0,391|0,212 / 0,436|
+|Guardado local con cola|0,172 / 0,302|0,182 / 0,260|0,179 / 0,313|0,181 / 0,338|
+|Confirmación completa|8,578 / 14,933|15,148 / 18,702|8,697 / 15,497|13,711 / 18,549|
+|Envío del movimiento|1,999 / 4,202|6,223 / 8,569|1,920 / 4,393|5,453 / 8,089|
+|Descarga de cambios|3,928 / 7,032|4,026 / 6,393|3,873 / 6,663|4,074 / 6,507|
+|Consulta de historial vacío|1,400 / 2,670|3,329 / 4,694|1,416 / 2,629|2,763 / 4,307|
+|Trabajo fuera de HTTP|1,045 / 1,653|1,175 / 1,487|1,052 / 1,702|1,152 / 1,688|
+|Reanudación|5,928 / 9,476|7,963 / 10,850|6,118 / 10,238|7,649 / 12,181|
+
+La mediana de confirmación de D1 cayó un 9,5 %. La reducción de su p95 fue del 0,8 %, demasiado pequeña para inferir una mejora estable. En el control final el guardado local de D1 tardó 0,025 ms más en el p95 que el de PostgreSQL. No se puede acreditar que el guardado se mantendrá en teléfonos. La media de confirmación de D1 pasó de 15,627 a 14,270 ms. La diferencia media frente al control de PostgreSQL se concentra en el envío, con 5,691 ms frente a 2,531 ms.
+
+**Repetición dentro de la suite B.** Con el mismo código optimizado se obtuvieron 12,704 ms en PostgreSQL y 21,855 ms en D1 para el p95 de confirmación. El guardado local dio 0,315 y 0,332 ms respectivamente. Los contadores de D1 se reprodujeron exactamente. Las dos corridas coinciden en la decisión de mantener PostgreSQL, aunque difiere la magnitud de la brecha.
+
+### Actividad del Worker local
+
+El [contador interno](../../experiments/cloudflare/access.mjs) distingue peticiones HTTP, llamadas del Worker a D1 y sentencias SQL. Una llamada puede ejecutar varias sentencias. Totales para cien ciclos con reservas agrupadas, sin historial de suscripciones en este primer escenario.
+
+|Métrica de D1|Inicial|Optimizado|
+|---|---:|---:|
+|Peticiones HTTP|1.100|1.100|
+|Llamadas internas a D1|2.400|1.800|
+|De ellas, envío de movimientos|400|200|
+|De ellas, historial de suscripciones|800|400|
+|Sentencias SQL|10.400|9.700|
+|Filas leídas|46.798|46.398|
+|Filas escritas|2.900|2.900|
+|Bytes enviados / recibidos|591.600 / 11.041.180|591.600 / 11.041.180|
+
+La [escritura](../../experiments/cloudflare/write.mjs) obtiene el permiso, la versión del espacio y los recibos del usuario en una sola lectura. Para un alta individual de movimiento también valida las referencias y busca la clave de deduplicación. El lote de escritura vuelve a exigir permiso y versión vigentes. Los grupos mantienen la validación en orden para poder referirse a filas creadas dentro del mismo grupo.
+
+Las [pruebas de escritura](../../experiments/cloudflare/write.test.mjs) retiraron el acceso entre lectura y escritura. No quedó movimiento, recibo ni revisión. Se comprobó una transferencia entre dos cuentas, reenvío desde otro dispositivo, clave repetida, cuenta ajena, mismos identificadores en otro espacio y cambio a rol de lectura. El envío sencillo de la prueba de rendimiento pasó de cuatro a dos llamadas internas. La nueva prueba de transferencia con clave también verificó dos llamadas para el alta y una para el reenvío, sin volver a escribir.
+
+### Historial con pagos
+
+El [segundo escenario](../../experiments/cloudflare/phase-b/subscriptions.test.mjs) carga 600 pagos en dos suscripciones y un pago ajeno en otro espacio. Las doce páginas de 50 pagos fuerzan empates de fecha a microsegundos. Se comparan todos los campos, el cursor y los identificadores vigentes. Solo se normaliza el formato de las fechas y se excluye la hora de respuesta de cada servidor. Los importes se cotejan como texto decimal exacto, incluidos 0,01 y 999.999.999.999,99. Las mediciones se repiten cien veces para la primera página y otras cien cuando el historial está al día.
+
+|Historial|PG inicial|D1 inicial|PG de control|D1 optimizado|
+|---|---:|---:|---:|---:|
+|Primeros 50 pagos|16,915 / 28,833|5,627 / 8,705|16,978 / 29,289|4,941 / 7,570|
+|Historial sin novedades|9,094 / 16,512|4,685 / 6,959|8,363 / 17,324|4,148 / 5,653|
+
+En la [consulta de D1](../../experiments/cloudflare/read.mjs), ambas sentencias limitan la lectura al usuario y espacio autorizados. El historial separa las filas con la última marca temporal y un ID mayor de las filas posteriores. Las dos ramas comparten el límite y el orden. El Worker ordena los identificadores vigentes en memoria y sigue entregando la lista completa en cada página para mantener el contrato con los clientes. El consumo de memoria y la transferencia de esa lista crecen con el historial.
+
+|Total en 100 solicitudes de D1|Primera página inicial|Primera página optimizada|Sin cambios inicial|Sin cambios optimizado|
+|---|---:|---:|---:|---:|
+|Llamadas a D1|200|100|200|100|
+|Sentencias|300|200|300|200|
+|Filas leídas|136.700|76.800|181.200|62.000|
+|Filas escritas|0|0|0|0|
+|Bytes recibidos|1.593.800|1.593.800|243.900|243.900|
+
+Las lecturas bajaron un 43,8 % en la primera página y un 65,8 % sin cambios. Frente al propio D1 anterior, el p95 bajó un 13,0 % y un 18,8 % respectivamente. Frente al control de PostgreSQL fueron un 74,2 % y un 67,4 % menores en esta ejecución local. Se verificaron corrección de importe, borrado, cruce de ambas ramas del cursor, espacio vacío, suscripciones sin pagos, parámetros inválidos, lectura por un colaborador y revocación de su acceso.
+
+**Integridad y coste.** En cada control de movimientos se conciliaron 200 filas por motor con PostgreSQL, saldo final de 800 unidades ficticias y colas vacías. Sin diferencias financieras, duplicados, pérdidas, errores ni reintentos. Gasto adicional de 0 USD. Se mantiene el [modelo de coste](informe.md#presupuesto-mensual). La bajada del 25 % en llamadas internas no equivale a la misma reducción de factura. Faltan volumen mensual, CPU facturada, tiempos de red y consumo en dispositivos. Los ensayos no miden la RAM de Supabase en producción.
+
+### Prueba de escala con 10.000 pagos
+
+Se repitió la prueba del [historial](../../experiments/cloudflare/phase-b/subscriptions.test.mjs) con `DARKMONEY_LAB_LARGE_HISTORY=1`. La descarga inicial recorrió diez páginas de 1.000 filas, el límite por página de [SyncEngine](../../lib/offline/sync-engine.ts). Se verificaron los 10.000 pagos uno por uno y las listas de identificadores contra PostgreSQL. Un pago del otro espacio quedó excluido. También pasaron edición, borrado, revocación y vaciado de la lista. La descarga inicial sumó 3.359.373 bytes con PostgreSQL y 3.209.307 con D1. Son cuerpos HTTP sin cabeceras. No se midió la memoria RAM del servicio.
+
+Para comparar con el escenario de 600 pagos se mantuvo el límite de 50 al medir la primera página y el historial sin cambios. Cada serie contiene 100 solicitudes por motor. Tiempos en milisegundos.
+
+|Consulta|PG mediana / p95|D1 mediana / p95|Lecturas D1 por solicitud|Bytes D1 por respuesta|
+|---|---:|---:|---:|---:|
+|Primeros 50 pagos|226,434 / 294,343|12,903 / 19,033|10.168|62.540|
+|Sin cambios|117,972 / 154,436|11,673 / 15,443|10.020|49.043|
+
+**Límite de escala.** Sin cambios, 48.895 de los 49.043 bytes de D1 corresponden a los identificadores vigentes, el 99,7 % de la respuesta. Con 600 pagos eran 2.293 de 2.439 bytes. Ambos motores mantienen la misma lista. Una sincronización incompleta o interrumpida no debe convertir la ausencia de una lista en una orden de borrado. Si se modifica este contrato, conviene probar una versión opcional para clientes nuevos que permita omitir la lista cuando coincida el estado local, con retorno a la lista completa ante discrepancias, reinstalación o pérdida de la respuesta. Los tiempos comparan simuladores locales y no predicen el rendimiento del servicio remoto.
+
 ## 31 de diciembre · Reservas agrupadas
 
 **Decisión.** Mantener PostgreSQL como único escritor. Con las mismas reservas agrupadas en los dos motores, D1 tardó un 2,5 % más al iniciar y un 30,5 % más al confirmar en el p95. El criterio exige mejorar al menos un 30 % los flujos lentos sin empeorar guardado ni errores. Para confirmación el límite era 9,457 ms y D1 registró 17,637 ms. Cumplir las comprobaciones de integridad no basta para pasar a producción.
@@ -51,7 +132,7 @@ Con reservas agrupadas, 100 muestras por servicio y etapa. Todos los tiempos est
 
 **Repetibilidad.** El p95 de confirmación con lote fue un 34,9 % mayor en D1, frente al 30,5 % de la primera ejecución. El límite en esta repetición era 8,966 ms. El p95 de la primera sincronización cambió de orden entre motores, con 33,677 ms en PG y 32,370 ms en D1 en la repetición. El guardado local registró 0,233 ms en PG y 0,247 ms en D1. La variación entre corridas y el incumplimiento al confirmar desaconsejan pasar a C. Se repitieron las 1.100 solicitudes por motor, los saldos de 800 y la conciliación de los 200 movimientos, sin diferencias, pérdidas, duplicados, reintentos ni errores.
 
-Para otro ensayo local conviene medir las operaciones internas de [escritura](../../experiments/cloudflare/write.mjs) antes de cambiar su orden. Cualquier agrupación de consultas debe preservar permisos, deduplicación, revisión de conflictos y reversión atómica. El historial de suscripciones debe seguir incluyendo cambios y eliminaciones procedentes de otros dispositivos.
+La [comparación posterior](#31-de-diciembre--escritura-de-movimientos-e-historial-de-suscripciones) incorpora contadores internos de D1 y la optimización de ambos pasos. Cualquier agrupación de consultas debe preservar permisos, deduplicación, revisión de conflictos y reversión atómica. El historial de suscripciones debe seguir incluyendo cambios y eliminaciones procedentes de otros dispositivos.
 
 ## 30 de diciembre · Referencia inicial
 
