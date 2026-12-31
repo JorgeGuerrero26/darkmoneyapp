@@ -74,7 +74,7 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 ## B · Integración y validación antes de migrar
 
-**30-12-2026 · [Informe local y decisión](cloudflare/fase-b.md).** B3 completado en el laboratorio. B1 y B2 pendientes de servicios externos, métricas y equipos reales. El control de gestos es condicional y no aplica. PostgreSQL continúa como único escritor. Se aplaza C por rendimiento y validaciones pendientes. La [guía de reproducción](../experiments/cloudflare/README.md) identifica las dependencias y la rama web local.
+**31-12-2026 · [Informe local y decisión](cloudflare/fase-b.md).** B3 completado en el laboratorio. B1 y B2 pendientes de servicios externos y equipos reales. El control de gestos es condicional y no aplica. PostgreSQL continúa como único escritor. Se aplaza C por rendimiento y validaciones pendientes. La [guía de reproducción](../experiments/cloudflare/README.md) identifica las dependencias y la rama web local.
 
 ### B1. Identidad, clientes y servicios
 
@@ -92,9 +92,11 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 30-12-2026 · [Diagnóstico parcial](cloudflare/fase-b.md) y [100 muestras por flujo, límites y preparación del candidato](cloudflare/medicion-b.md). El resultado local no cumple el umbral acordado. Faltan las pruebas físicas. El control de gestos no aplica a estos cambios.
 
-30-12-2026 · [Alerta de memoria, optimización de Supabase y mediciones del historial](cloudflare/memoria-supabase.md). Se verificaron los cambios con datos sintéticos. Sigue pendiente correlacionar la memoria comprometida y el intercambio con disco con los tiempos de espera en el servidor. Los cambios están sin desplegar.
+30-12-2026 · [Alerta de memoria, optimización de Supabase y mediciones del historial](cloudflare/memoria-supabase.md). Se verificaron los cambios con datos sintéticos. Los cambios están sin desplegar.
 
-- [ ] Correlacionar el panel de memoria y swap de Supabase con CPU, disco, conexiones, bloqueos y cancelaciones. Distinguir memoria de caché, tamaño de base y memoria disponible. Si falta acceso a una métrica, anotarlo.
+31-12-2026 · [Carga del panel y adjuntos](cloudflare/memoria-supabase.md#revisión-del-31-de-diciembre) y [comparación con reservas agrupadas](cloudflare/medicion-b.md). Se contrastaron las muestras del panel con cancelaciones y actividad del servidor. No se obtuvieron entradas y salidas de swap por minuto ni esperas de bloqueo históricas. El diagnóstico privado permanece fuera de Git. En la prueba HTTP local de 100 vueltas se redujeron las solicitudes por motor de 2.400 a 1.100. D1 siguió por encima del p95 de PostgreSQL al confirmar en las dos ejecuciones. El [desglose por etapa](cloudflare/medicion-b.md#31-de-diciembre--tiempo-de-confirmación-por-etapa) identifica el envío de movimientos como la mayor diferencia media. No pasar a C.
+
+- [x] Correlacionar el panel de memoria y swap de Supabase con CPU, disco, conexiones, bloqueos y cancelaciones. Distinguir memoria de caché, tamaño de base y memoria disponible. Si falta acceso a una métrica, anotarlo.
 - [ ] Comparar la misma versión optimizada contra ambos servicios con los mismos datos, dispositivo, red, región y carga. Separar arranque en frío y en caliente, panel principal, movimientos, guardado local, confirmación remota y regreso del segundo plano.
 - [x] Registrar tamaño de muestra, mediana, percentil 95, errores, reintentos y consumo. Criterio acordado antes de medir el 30-12-2026, 100 repeticiones por flujo crítico en condiciones comparables y reducir al menos un 30 % el tiempo del percentil 95 de los flujos lentos sin empeorar el guardado ni la tasa de errores.
 - [ ] Probar en iPhone, Android y web con Wi-Fi, red móvil, modo avión, cambio de red, cierre forzado, reapertura y dos dispositivos. Seguir la [guía de prueba física](OFFLINE_DEVICE_TEST.md) y comprobar el [cifrado local](OFFLINE_ENCRYPTION.md) en los binarios usados.

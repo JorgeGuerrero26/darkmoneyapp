@@ -1,6 +1,6 @@
 # Fase B · Ensayo local de integración
 
-30-12-2026. Alcance acordado con el usuario, exclusivamente local, sin despliegue ni contratación. Criterio acordado antes de medir, 100 repeticiones por flujo, reducción mínima del 30 % en el p95 de los flujos lentos, sin empeorar guardado ni errores. La aprobación en dispositivos sigue siendo independiente.
+Actualizado el 31-12-2026. Alcance acordado con el usuario, exclusivamente local, sin despliegue ni contratación. Criterio acordado antes de medir, 100 repeticiones por flujo, reducción mínima del 30 % en el p95 de los flujos lentos, sin empeorar guardado ni errores. La aprobación en dispositivos sigue siendo independiente.
 
 ## Resultado y decisión
 
@@ -8,13 +8,13 @@
 
 |Comprobación|Resultado del ensayo local|
 |---|---|
-|[Reproducción](../../experiments/cloudflare/README.md)|11 pruebas B, 82 del laboratorio A y 66 escenarios de sincronización contra PostgreSQL correctos. Cero casos omitidos en estas ejecuciones.|
-|Móvil y web|2.009 pruebas Jest, cinco comprobaciones OTA, tres paquetes compartidos verificados y 16 comandos web superados. Exportaciones de iOS y Android y compilación web correctas. TypeScript y control de espacios en Git correctos. El lint general sigue fallando con los 34 errores previos de la regla ausente import/first y 420 avisos.|
-|[Rendimiento](medicion-b.md)|100 muestras por flujo y motor, siete flujos. En la prueba con HTTP local en ambos lados el p95 de confirmación fue de 25,311 ms con PG y 34,558 ms con D1. Cero errores o reintentos.|
+|[Reproducción](../../experiments/cloudflare/README.md)|12 pruebas B, 85 del laboratorio A y 66 escenarios de sincronización contra PostgreSQL correctos. Cero casos omitidos en estas ejecuciones.|
+|Móvil y web|2.040 pruebas Jest en 268 suites, tres paquetes compartidos verificados y pruebas web de historial, panel, adjuntos, movimientos, recibos, paridad y cola sin conexión correctas. Exportaciones de iOS y Android y compilación web correctas. TypeScript y control de espacios en Git correctos. El lint general sigue fallando con los 34 errores previos de la regla ausente import/first y 420 avisos.|
+|[Rendimiento](medicion-b.md)|100 muestras por flujo y motor, siete flujos. En la prueba con HTTP local y reservas agrupadas el p95 de confirmación fue de 13,510 ms con PG y 17,637 ms con D1. En la [repetición por etapa](medicion-b.md#31-de-diciembre--tiempo-de-confirmación-por-etapa) se midieron 12,808 ms y 17,284 ms respectivamente. Cero errores o reintentos.|
 |[Traslado y retorno](retorno-b.md)|En dos espacios, 15 tablas, 30 filas, tres membresías y tres objetos. Restauración en otro destino, retorno de cinco operaciones en cuatro lotes y colas vacías. Sin diferencias financieras, duplicados ni pérdidas en el conjunto probado. La divergencia introducida a propósito bloqueó la reapertura.|
 |Coste|US$0 adicionales por el laboratorio. El [modelo mensual de A](informe.md#presupuesto-mensual), vuelto a ejecutar con cost.test.mjs, estima US$5,00 para referencia y doble, US$5,04 para diez veces el uso. Incluye las hipótesis de Workers, D1, R2 y 30 copias con Supabase en su cuota gratuita. Correo, IA, comisiones, impuestos y servicios externos se cotizan aparte. No hay factura ni CPU remota medidas. El escenario de mayor uso ya rebasa el objetivo.|
 
-**Siguiente paso recomendado.** Agrupar las reservas de ID en una prueba aislada y repetir las mediciones contra PostgreSQL sin cambiar las reglas de la cola. Antes de ampliar el piloto faltan las series de recursos del servidor, la validación en equipos reales y redes equivalentes, Google y los proveedores en entornos de prueba. El [procedimiento de retorno](retorno-b.md#condiciones-para-repetir) recoge responsabilidades propuestas y condiciones de parada. Cualquier ampliación fuera de local requiere nueva autorización.
+**Siguiente paso recomendado.** Priorizar el envío del movimiento y el historial de suscripciones, que explican el 68,4 % y el 28,0 % de la diferencia media en la segunda medición local. Verificar el coste de las consultas de escritura y conservar los controles de permisos, colas y operaciones repetidas. Antes de ampliar el piloto faltan la validación en equipos reales y redes equivalentes, Google y los proveedores en entornos de prueba. El [diagnóstico del servidor](memoria-supabase.md#revisión-del-31-de-diciembre) sigue sin muestras de intercambio por minuto. El [procedimiento de retorno](retorno-b.md#condiciones-para-repetir) recoge responsabilidades propuestas y condiciones de parada. Cualquier ampliación fuera de local requiere nueva autorización.
 
 ## Identidad y límites
 
@@ -41,6 +41,8 @@ Las versiones anteriores continúan en PostgreSQL. Este sigue siendo el único e
 - **Tareas**. Se conserva un solo programador en Supabase. La simulación de dos fechas y ocho clases de trabajo deja 16 registros únicos al alternar PostgreSQL, pausa, D1 y regreso. En la aplicación se mantienen las rutas de envío existentes. Jest cubre la lógica de [correo](../../supabase/functions/inbound-email-detection/__tests__), [asistente](../../supabase/functions/assistant-chat/__tests__) y [conciliación y deshacer](../../features/detected-movements/lib/__tests__). Las pruebas web cubren paridad de detección y avisos. Faltan Android en segundo plano, entrega push, cotizaciones de la fuente externa, respuestas de IA y el comportamiento de un programador real tras una caída. La unicidad de una tarea local no garantiza por sí sola la entrega externa exactamente una vez.
 
 ## Diagnóstico de capacidad
+
+La medición inicial que sigue se complementó el 31 de diciembre con la [correlación de la alerta y las pruebas de los clientes](memoria-supabase.md#revisión-del-31-de-diciembre).
 
 La consulta de solo lectura de estadísticas técnicas a las 13:16:53 UTC del 30-12-2026, antes de restringir el resto del ensayo a local, mostró 39.824.531 bytes de base, 224 MB configurados de shared_buffers, 5 conexiones de cliente observadas, límite configurado de 60 y cero bloqueos en espera en ese instante. En la ventana anterior de 24 horas hubo 23 mensajes de cancelación por tiempo de espera entre 109 eventos PostgreSQL, sin mensajes de falta de memoria ni de interbloqueo.
 
