@@ -23,6 +23,11 @@ import { computeLocalBudgetRows } from "../offline-budgets";
 
 const WS = 1;
 
+afterEach(async () => {
+  await state.runtime?.configure({ enabled: false, userId: null, workspaceId: null });
+  state.runtime = null;
+});
+
 function fakeTransport(): SyncTransport {
   let nextId = 7000;
   return {

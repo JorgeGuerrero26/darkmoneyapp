@@ -17,6 +17,11 @@ import type { ObligationSummary } from "../../../types/domain";
 
 const WS = 1;
 
+afterEach(async () => {
+  await state.runtime?.configure({ enabled: false, userId: null, workspaceId: null });
+  state.runtime = null;
+});
+
 function fakeTransport(pushed: PushOp[][]): SyncTransport {
   let nextId = 5000;
   return {

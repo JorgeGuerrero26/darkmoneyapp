@@ -31,6 +31,11 @@ import { fetchCategoriesOverview } from "../workspace-data";
 
 const WS = 1;
 
+afterEach(async () => {
+  await state.runtime?.configure({ enabled: false, userId: null, workspaceId: null });
+  state.runtime = null;
+});
+
 function fakeTransport(): SyncTransport {
   let nextId = 9000;
   return {
