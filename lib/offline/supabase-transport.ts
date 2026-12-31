@@ -38,6 +38,18 @@ async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
 }
 
 export const supabaseSyncTransport: SyncTransport = {
+  async reserveIdBlocks(workspaceId, counts) {
+    try {
+      const blocks = await rpc<Record<string, (number | string)[]>>("reserve_id_blocks", {
+        p_workspace_id: workspaceId, p_counts: counts,
+      });
+      return Object.fromEntries(Object.entries(blocks).map(([table, ids]) => [table, ids.map(Number)]));
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "PGRST202" || code === "42883") return null;
+      throw error;
+    }
+  },
   async pullSubscriptionOccurrences(workspaceId, cursor, limit) {
     try {
       return await rpc<SubscriptionOccurrencePull>("pull_subscription_occurrences", { p_workspace_id: workspaceId, p_cursor: cursor, p_limit: limit });

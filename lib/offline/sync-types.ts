@@ -45,6 +45,8 @@ export type PushResult = {
 };
 
 export interface SyncTransport {
+  /** null indica que el servidor todavía solo ofrece reserve_ids. */
+  reserveIdBlocks?(workspaceId: number, counts: Record<string, number>): Promise<Record<string, number[]> | null>;
   reserveIds(workspaceId: number, table: string, count: number): Promise<number[]>;
   pullChanges(
     workspaceId: number,

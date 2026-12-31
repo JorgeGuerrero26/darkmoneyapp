@@ -30,6 +30,18 @@ it("bounds reads independently, including the pre-fetch session wait", async () 
   await failed;
 });
 
+it("only treats an unavailable block RPC as a legacy server", async () => {
+  const reserve = () => supabaseSyncTransport.reserveIdBlocks!(7,{ accounts:2 });
+  mockRpc.mockReturnValueOnce({ abortSignal: async () => ({ data:{ accounts:["4",5] },error:null }) });
+  await expect(reserve()).resolves.toEqual({ accounts:[4,5] });
+  expect(mockRpc).toHaveBeenCalledWith("reserve_id_blocks",{ p_workspace_id:7,p_counts:{ accounts:2 } });
+  for (const code of ["PGRST202","42883","42501"]) {
+    mockRpc.mockReturnValueOnce({ abortSignal: async () => ({ data:null,error:{ code } }) });
+    if (code === "42501") await expect(reserve()).rejects.toMatchObject({ code });
+    else await expect(reserve()).resolves.toBeNull();
+  }
+});
+
 it("preserves successful replies and operation IDs", async () => {
   const data = [{ op_id: "stable-op", status: "noop", table: "movements", row_id: 1 }];
   mockRpc.mockReturnValue({ abortSignal: () => Promise.resolve({ data, error: null }) });

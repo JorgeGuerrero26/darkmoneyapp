@@ -56,6 +56,43 @@ it("yields ID replenishment when a new write arrives", async () => {
   await db.close();
 });
 
+it("rejects incomplete, duplicate or unsafe blocks without partial writes or extra requests", async () => {
+  const db = createTestDriver();
+  const rpc = transport();
+  let variant = 0;
+  rpc.reserveIdBlocks = jest.fn(async (_ws: number, counts: Record<string, number>) => {
+    const result = Object.fromEntries(Object.entries(counts).map(([k,n]) => [k,Array.from({ length:n },(_,i) => i+1)]));
+    if (variant === 0) delete result.accounts;
+    if (variant === 1) result.accounts[0] = 2;
+    if (variant === 2) result.accounts[0] = Number.MAX_SAFE_INTEGER + 1;
+    if (variant === 3) throw new Error("timeout");
+    return result;
+  });
+  const engine = new SyncEngine({ db, transport:rpc });
+  try {
+    for (; variant < 4; variant++) {
+      await engine.syncNow(1);
+      expect(await db.all("select * from id_pool")).toHaveLength(0);
+    }
+    expect(rpc.reserveIds).not.toHaveBeenCalled();
+    await engine.syncNow(1);
+    expect(await db.get("select count(*) as n from id_pool")).toEqual({ n:2800 });
+  } finally { await db.close(); }
+});
+
+it("falls back to the legacy RPC once per engine on an older server", async () => {
+  const db = createTestDriver();
+  const rpc = transport();
+  rpc.reserveIdBlocks = jest.fn(async () => null);
+  const engine = new SyncEngine({ db, transport:rpc });
+  try {
+    await engine.syncNow(1);
+    await engine.syncNow(1);
+    expect(rpc.reserveIdBlocks).toHaveBeenCalledTimes(1);
+    expect(rpc.reserveIds).toHaveBeenCalledTimes(28);
+  } finally { await db.close(); }
+});
+
 it("retains the original operation IDs when a timed-out batch is retried", async () => {
   const db = createTestDriver(); const rpc = transport(); let clock = NOW;
   const engine = new SyncEngine({ db, transport: rpc, now: () => clock });

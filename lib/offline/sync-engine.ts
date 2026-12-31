@@ -10,7 +10,7 @@ import {
   resetStuckOps,
   type OutboxOp,
 } from "./outbox";
-import { addPoolIds, idsToReserve, poolSize } from "./id-pool";
+import { addPoolIds, idsToReserve } from "./id-pool";
 import {
   deleteMirrorRows,
   getServerShapedRow,
@@ -160,14 +160,48 @@ export class SyncEngine {
 
   // ─── IDs ────────────────────────────────────────────────────────────────────────────────────
 
+  private legacyReservations = false;
+
   private async refillPool(workspaceId: number): Promise<void> {
-    // `obligation_events`: tabla de solo envío (pagos de deudas), no es un recurso editable pero necesita sus IDs reservados.
+    if (await countOutbox(this.db, workspaceId) > 0) return;
+    const sizes = await this.db.all<{ table_name: string; n: number }>(
+      "select table_name, count(*) as n from id_pool where workspace_id = ? group by table_name", [workspaceId],
+    );
+    const available = new Map(sizes.map(row => [row.table_name, Number(row.n)]));
+    const counts: Record<string, number> = {};
     for (const table of ["movements", ...WRITABLE_RESOURCE_TABLES, "obligation_events"]) {
+      const wanted = idsToReserve(available.get(table) ?? 0);
+      if (wanted) counts[table] = wanted;
+    }
+    const requested = Object.entries(counts);
+    if (!requested.length) return;
+    if (requested.length > 1 && this.transport.reserveIdBlocks && !this.legacyReservations) {
+      if (await countOutbox(this.db, workspaceId) > 0) return;
+      try {
+        const blocks = await this.transport.reserveIdBlocks(workspaceId, counts);
+        if (blocks !== null) {
+          // No aceptar una respuesta parcial o con enteros que el teléfono no puede representar.
+          if (Object.keys(blocks).length !== requested.length || requested.some(([table, count]) => {
+            const ids = blocks[table];
+            return !Array.isArray(ids) || ids.length !== count || new Set(ids).size !== count ||
+              ids.some(id => !Number.isSafeInteger(id) || id <= 0);
+          })) return;
+          await this.db.transaction(async tx => {
+            for (const [table] of requested) await addPoolIds(tx, workspaceId, table, blocks[table]);
+          });
+          return;
+        }
+        this.legacyReservations = true;
+      } catch {
+        // Un timeout puede haber avanzado las secuencias. No multiplicar la carga con 14 reintentos.
+        return;
+      }
+    }
+    for (const [table, wanted] of requested) {
       // A new write can arrive while this cycle is downloading/refilling.
       // Yield so the next cycle can send it before making more reserve requests.
       if (await countOutbox(this.db, workspaceId) > 0) return;
-      const wanted = idsToReserve(await poolSize(this.db, workspaceId, table));
-      if (wanted === 0) continue;
+
       try {
         const ids = await this.transport.reserveIds(workspaceId, table, wanted);
         await addPoolIds(this.db, workspaceId, table, ids);

@@ -18,8 +18,13 @@ export async function poolSize(db: SqlExecutor, workspaceId: number, table: stri
 }
 
 export async function addPoolIds(db: SqlExecutor, workspaceId: number, table: string, ids: number[]): Promise<void> {
-  for (const id of ids) {
-    await db.run(`insert or ignore into id_pool (workspace_id, table_name, id) values (?, ?, ?)`, [workspaceId, table, id]);
+  // 600 parámetros como máximo por sentencia, incluso en SQLite con límite de 999.
+  for (let offset = 0; offset < ids.length; offset += 200) {
+    const chunk = ids.slice(offset, offset + 200);
+    await db.run(
+      `insert or ignore into id_pool (workspace_id, table_name, id) values ${chunk.map(() => "(?,?,?)").join(",")}`,
+      chunk.flatMap(id => [workspaceId, table, id]),
+    );
   }
 }
 
