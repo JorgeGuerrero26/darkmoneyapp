@@ -144,6 +144,20 @@ const MIGRATIONS: string[] = [
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
+// Son índices de lectura opcionales, sin cambios de formato. Mantener user_version
+// permite volver al cliente v4 con su cola intacta. También cubre bases ya migradas.
+const MOVEMENT_READ_INDEXES = `
+  create index if not exists movements_ws_dedupe_idx
+    on movements (workspace_id, json_extract(data, '$.client_dedupe_key'))
+    where json_extract(data, '$.client_dedupe_key') is not null;
+  create index if not exists movements_ws_posted_source_idx
+    on movements (workspace_id, source_account_id, source_cents)
+    where status = 'posted' and source_account_id is not null;
+  create index if not exists movements_ws_posted_destination_idx
+    on movements (workspace_id, destination_account_id, destination_cents)
+    where status = 'posted' and destination_account_id is not null;
+`;
+
 export async function migrate(db: SqlDriver): Promise<void> {
   const row = await db.get<{ user_version: number }>("pragma user_version");
   const current = Number(row?.user_version ?? 0);
@@ -165,4 +179,5 @@ export async function migrate(db: SqlDriver): Promise<void> {
       await tx.exec(`pragma user_version = ${version + 1}`);
     });
   }
+  await db.exec(MOVEMENT_READ_INDEXES);
 }

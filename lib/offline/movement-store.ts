@@ -19,16 +19,17 @@ export function normalizeIso(value: unknown): string {
   return new Date(String(value)).toISOString();
 }
 
+// 32 x 15 parámetros por sentencia. No se replica una página entera en el puente nativo.
+const MOVEMENTS_PER_INSERT = 32;
+const movementValues = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
 export async function upsertMovementRows(db: SqlExecutor, rows: ServerRow[]): Promise<void> {
-  for (const row of rows) {
-    const description = typeof row.description === "string" ? row.description : "";
-    await db.run(
-      `insert or replace into movements
-       (id, workspace_id, movement_type, status, occurred_at, description, description_lc,
-        source_account_id, destination_account_id, category_id, counterparty_id,
-        source_cents, destination_cents, updated_at, data)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
+  for (let start = 0; start < rows.length; start += MOVEMENTS_PER_INSERT) {
+    const chunk = rows.slice(start, start + MOVEMENTS_PER_INSERT);
+    const params: SqlParam[] = [];
+    for (const row of chunk) {
+      const description = typeof row.description === "string" ? row.description : "";
+      params.push(
         Number(row.id),
         Number(row.workspace_id),
         String(row.movement_type),
@@ -44,7 +45,15 @@ export async function upsertMovementRows(db: SqlExecutor, rows: ServerRow[]): Pr
         toCents(row.destination_amount),
         String(row.updated_at),
         JSON.stringify(row),
-      ],
+      );
+    }
+    await db.run(
+      `insert or replace into movements
+       (id, workspace_id, movement_type, status, occurred_at, description, description_lc,
+        source_account_id, destination_account_id, category_id, counterparty_id,
+        source_cents, destination_cents, updated_at, data)
+       values ${chunk.map(() => movementValues).join(",")}`,
+      params,
     );
   }
 }
