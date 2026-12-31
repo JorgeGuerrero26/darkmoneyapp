@@ -4,6 +4,9 @@ import { AppState } from "react-native";
 
 import { noteAppResumed, resolveFetchTimeoutMs } from "./fetch-timeout-budget";
 import { secureSessionStorage } from "./secure-session-storage";
+import { createReadScheduler } from "./postgrest-reads";
+
+const scheduleRead = createReadScheduler();
 
 export const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? "";
 export const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? "";
@@ -26,15 +29,21 @@ function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise
   const controller = new AbortController();
   const request = typeof input === "object" && "url" in input ? (input as Request) : null;
   const url = typeof input === "string" ? input : (request?.url ?? String(input));
-  const timeoutMs = resolveFetchTimeoutMs(url, init?.method ?? request?.method);
+  const method = init?.method ?? request?.method;
+  const timeoutMs = resolveFetchTimeoutMs(url, method);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   // Respetar un signal que el propio supabase-js haya pasado (p. ej. cancelaciones).
-  const callerSignal = init?.signal;
-  if (callerSignal) {
-    if (callerSignal.aborted) controller.abort();
-    else callerSignal.addEventListener("abort", () => controller.abort(), { once: true });
-  }
-  return fetch(input, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+  const callerSignal = init?.signal ?? request?.signal;
+  const abort = () => controller.abort();
+  if (callerSignal?.aborted) abort();
+  else callerSignal?.addEventListener("abort", abort, { once: true });
+  // La espera también consume el plazo original. Una lectura expirada nunca sale de la cola.
+  return scheduleRead(url, method, controller.signal, () =>
+    fetch(input, { ...init, signal: controller.signal }),
+  ).finally(() => {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", abort);
+  });
 }
 
 export const supabase = isSupabaseConfigured
