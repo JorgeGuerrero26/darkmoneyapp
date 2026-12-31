@@ -17,7 +17,8 @@ const contact = { id: 5, name: "Sergio", movementCount: 0, inflowTotal: 0, outfl
   netPendingAmount: 60, lastActivityAt: null, roles: [] };
 
 function cache() {
-  const queryClient = new QueryClient();
+  // La caché de esta prueba muere con el cliente. Evitar un temporizador de GC por clave.
+  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   queryClient.setQueryData(["workspace-snapshot", WS, "u1"], { workspaces: [], accounts: [], counterparties: [contact] });
   queryClient.setQueryData(["workspace-snapshot", WS, "u1", "deferred"], {
     budgets: [],

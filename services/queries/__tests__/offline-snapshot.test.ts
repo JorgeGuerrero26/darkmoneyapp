@@ -24,7 +24,8 @@ import { applyLocalBudgetsToCache, applyLocalCatalogsToCache, applyLocalMovement
 const KEY = ["workspace-snapshot", 1, "core"];
 
 function seed() {
-  const queryClient = new QueryClient();
+  // La caché de esta prueba muere con el cliente. Evitar un temporizador de GC por clave.
+  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   queryClient.setQueryData(KEY, {
     workspaces: [{ id: 1, baseCurrencyCode: "PEN" }],
     accounts: [], categories: [], subscriptions: [], recurringIncome: [], exchangeRates: [],

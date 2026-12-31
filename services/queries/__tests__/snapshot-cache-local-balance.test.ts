@@ -5,7 +5,8 @@ import { patchSnapshotWithCreatedMovement } from "../snapshot-cache";
 const KEY = ["workspace-snapshot", 1, "core"];
 
 function setup() {
-  const queryClient = new QueryClient();
+  // La caché de esta prueba muere con el cliente. Evitar un temporizador de GC por clave.
+  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   queryClient.setQueryData(KEY, {
     workspaces: [{ id: 1, baseCurrencyCode: "PEN" }],
     accounts: [{ id: 7, currencyCode: "PEN", currentBalance: 48.8, currentBalanceInBaseCurrency: 48.8 }],
