@@ -25,7 +25,17 @@ import type { PullCursor, PushOp, PushResult, SyncChange, SyncReport, SyncTransp
 const PULL_PAGE_LIMIT = 1000;
 const PUSH_BATCH_LIMIT = 100;
 /** Seguro contra un servidor que siga diciendo has_more sin avanzar. */
-const MAX_PULL_PAGES = 50;
+const MAX_PULL_PAGES = 250;
+
+// Un cursor repetido no debe consumir todo el límite ni avanzar la transacción.
+function checkContinuation(seen: Set<string>, table: string, cursor: PullCursor,
+  part: { rows: ServerRow[]; next: { since: string | null; after_id: number | null } }) {
+  const key = (since: string | null, after: number | null) => JSON.stringify([table, since, after ?? 0]);
+  seen.add(key(cursor.since, cursor.after_id));
+  if (!part.rows.length || !part.next.since || seen.has(key(part.next.since, part.next.after_id))) {
+    throw new Error("La descarga no avanzó. Se conserva la última página completa.");
+  }
+}
 const LIVE_IDS_EVERY_MS = 5 * 60_000;
 
 type Deps = {
@@ -442,33 +452,45 @@ export class SyncEngine {
   private async pull(workspaceId: number, report: SyncReport): Promise<void> {
     const changed = new Set<string>();
     let complete = false;
+    let pending = [...DIRECT_MIRRORED_TABLES];
+    const seen = new Set<string>();
     for (let page = 0; page < MAX_PULL_PAGES; page++) {
       const cursors = await this.loadCursors(workspaceId);
-      const response = await this.transport.pullChanges(workspaceId, cursors, DIRECT_MIRRORED_TABLES, PULL_PAGE_LIMIT);
-      let hasMore = false;
+      const response = await this.transport.pullChanges(workspaceId, cursors, pending, PULL_PAGE_LIMIT);
+      const more: typeof pending = [];
 
       await this.db.transaction(async (tx) => {
-        for (const table of DIRECT_MIRRORED_TABLES) {
+        for (const table of pending) {
           const part = response.tables[table];
-          if (!part) continue;
+          if (!part) {
+            // Un servidor antiguo puede desconocer una tabla, pero no omitir su continuación.
+            if (page !== 0) throw new Error("Falta una página solicitada al servidor.");
+            continue;
+          }
+          if (part.has_more) {
+            checkContinuation(seen, table, cursors[table], part);
+            more.push(table);
+          }
           // Filas con cambios locales sin enviar: la versión local manda hasta que se resuelvan.
-          const protectedIds = await pendingRowIds(tx, table);
-          const rows = part.rows.filter((row) => !protectedIds.has(Number(row.id)));
-          if (rows.length > 0) {
-            await upsertMirrorRows(tx, table, rows);
-            changed.add(table);
+          if (part.rows.length > 0) {
+            const protectedIds = await pendingRowIds(tx, table);
+            const rows = part.rows.filter((row) => !protectedIds.has(Number(row.id)));
+            if (rows.length > 0) {
+              await upsertMirrorRows(tx, table, rows);
+              changed.add(table);
+            }
           }
           report.pulledRows += part.rows.length;
           await tx.run(
             `insert or replace into sync_cursors (workspace_id, table_name, since, after_id) values (?, ?, ?, ?)`,
             [workspaceId, table, part.next.since, Number(part.next.after_id ?? 0)],
           );
-          if (part.has_more) hasMore = true;
-          else await tx.run("insert or replace into meta (key,value) values (?, '1')", [`hydrated_table:${workspaceId}:${table}`]);
+          if (!part.has_more) await tx.run("insert or ignore into meta (key,value) values (?, '1')", [`hydrated_table:${workspaceId}:${table}`]);
         }
       });
 
-      if (!hasMore) {
+      pending = more;
+      if (!pending.length) {
         complete = true;
         break;
       }
@@ -481,11 +503,16 @@ export class SyncEngine {
   private async pullSubscriptionHistory(workspaceId: number, report: SyncReport): Promise<void> {
     if (!this.transport.pullSubscriptionOccurrences) return;
     const table = "subscription_occurrences";
+    const seen = new Set<string>();
     let changed = false;
     for (let page = 0; page < MAX_PULL_PAGES; page++) {
       const cursor = (await this.loadCursors(workspaceId))[table];
       const part = await this.transport.pullSubscriptionOccurrences(workspaceId, cursor, PULL_PAGE_LIMIT);
-      if (!part) return;
+      if (!part) {
+        if (page !== 0) throw new Error("Falta una página del historial de suscripciones.");
+        return;
+      }
+      if (part.has_more) checkContinuation(seen, table, cursor, part);
       await this.db.transaction(async tx => {
         await upsertMirrorRows(tx, table, part.rows);
         await tx.run("insert or replace into sync_cursors(workspace_id,table_name,since,after_id) values(?,?,?,?)",

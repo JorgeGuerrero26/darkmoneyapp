@@ -1,7 +1,7 @@
 import { SyncEngine } from "../sync-engine";
 import { countOutbox, enqueueOp, listSendable } from "../outbox";
 import { createTestDriver } from "./helpers/node-sqlite-driver";
-import type { PushResult, SyncTransport } from "../sync-types";
+import type { PullResponse, PushResult, SyncTransport } from "../sync-types";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 function transport(): jest.Mocked<SyncTransport> {
@@ -110,4 +110,56 @@ it("retains the original operation IDs when a timed-out batch is retried", async
   expect(rpc.pushBatch.mock.calls[1][0].map((op) => op.op_id)).toEqual(rpc.pushBatch.mock.calls[0][0].map((op) => op.op_id));
   expect(await countOutbox(db)).toBe(0);
   await db.close();
+});
+
+
+it("continues past page 50 and only asks for unfinished tables", async () => {
+  const db = createTestDriver();
+  const rpc = transport();
+  const engine = new SyncEngine({ db, transport: rpc });
+  const since = "2026-12-01T00:00:00.123456Z";
+  rpc.pullChanges.mockImplementation(async (ws, cursors, tables) => {
+    const id = cursors.movements.after_id + 1;
+    return { server_time: since, tables: Object.fromEntries(tables.map(table => [table,
+      table === "movements" ? {
+        rows: [{ id, workspace_id: ws, updated_at: since, occurred_at: since, movement_type: "expense", status: "posted" }],
+        next: { since, after_id: id }, has_more: id < 101,
+      } : { rows: [], next: cursors[table], has_more: false },
+    ])) };
+  });
+  try {
+    expect(await engine.syncNow(1)).toMatchObject({ error: null, hydrated: true, pulledRows: 101 });
+    expect(rpc.pullChanges).toHaveBeenCalledTimes(101);
+    expect(rpc.pullChanges.mock.calls[0][2]).toContain("accounts");
+    for (const call of rpc.pullChanges.mock.calls.slice(1)) expect(call[2]).toEqual(["movements"]);
+    expect(await db.get("select count(*) n from movements")).toMatchObject({ n: 101 });
+  } finally { await db.close(); }
+});
+
+it.each(["cycle","missing","empty"])("rolls back a broken %s page and resumes from the committed cursor", async mode => {
+  const db = createTestDriver();
+  const rpc = transport();
+  const engine = new SyncEngine({ db, transport: rpc });
+  const since = "2026-12-01T00:00:00.123456Z";
+  let broken = true;
+  rpc.pullChanges.mockImplementation(async (ws, cursors): Promise<PullResponse> => {
+    const id = cursors.movements.after_id + 1;
+    if (id === 3 && broken && mode === "missing") return { server_time: since, tables: {} };
+    return { server_time: since, tables: { movements: {
+      rows: id === 3 && broken && mode === "empty" ? [] :
+        [{ id, workspace_id: ws, updated_at: since, occurred_at: since, movement_type: "expense", status: "posted" }],
+      next: { since, after_id: id === 3 && broken && mode === "cycle" ? 1 : id },
+      has_more: broken,
+    } } };
+  });
+  try {
+    expect((await engine.syncNow(1)).error).toMatch(/descarga|página/);
+    expect(rpc.pullChanges).toHaveBeenCalledTimes(3);
+    expect(await engine.isTableHydrated(1,"movements")).toBe(false);
+    expect(await db.get("select count(*) n from movements")).toMatchObject({ n: 2 });
+    expect(rpc.liveIds).not.toHaveBeenCalled();
+    broken = false;
+    expect(await engine.syncNow(1)).toMatchObject({ error: null, hydrated: true, pulledRows: 1 });
+    expect(await db.get("select count(*) n from movements")).toMatchObject({ n: 3 });
+  } finally { await db.close(); }
 });
