@@ -21,6 +21,21 @@ test("paired HTTP sample with identical loopback transport and synthetic authori
 
 test("paired HTTP sample with grouped reservations on both engines", t => measure(t,true,true));
 
+// In this fixture the three calls are sequential. Reject changes in the cycle
+// before attributing its remaining wall time to work outside the HTTP transport.
+const confirmationPaths = ["push_batch", "pull_changes", "pull_subscription_occurrences"];
+function recordConfirmation(measurements, calls) {
+  assert.deepEqual(calls.map(c => c.path), confirmationPaths);
+  let remaining = measurements.confirm.at(-1);
+  for (const { path, elapsedMs } of calls) {
+    assert.ok(Number.isFinite(elapsedMs) && elapsedMs >= 0);
+    (measurements[path] ??= []).push(elapsedMs);
+    remaining -= elapsedMs;
+  }
+  assert.ok(remaining >= 0);
+  (measurements.outsideHttp ??= []).push(remaining);
+}
+
 async function measure(t,http,grouped = false) {
   const pg = await createTestServer();
   t.after(pg.close);
@@ -47,15 +62,16 @@ async function measure(t,http,grouped = false) {
   const clients = [];
   for (const [backend, lab] of [["PG",pg],["D1",d]]) {
     await lab.addMember(1,userId);
+    const metrics = lab === pg ? pgMetrics : d.metrics;
     const transport = http
-      ? httpTransport(lab === pg ? localPG : d.origin,authorization,lab === pg ? pgMetrics : d.metrics)
+      ? httpTransport(lab === pg ? localPG : d.origin,authorization,metrics)
       : lab.transportFor(userId);
     if (!grouped) delete transport.reserveIdBlocks;
     const db = createTestDriver();
     const engine = new SyncEngine({db,transport});
     assert.equal((await engine.syncNow(1)).error,null);
     t.after(() => db.close());
-    clients.push({backend,db,transport,engine,measurements:{},retries:0,errors:0});
+    clients.push({backend,db,transport,engine,metrics,measurements:{},retries:0,errors:0});
   }
   d.metrics.length = pgMetrics.length = 0;
   for (let i=0; i<N; i++) {
@@ -84,7 +100,9 @@ async function measure(t,http,grouped = false) {
         fields:{ movement_type:"expense", occurred_at:stamp, description:"fixture", status:"posted",
           source_account_id:1, source_amount:1 } }));
       assert.ok(saved);
+      const beforeConfirm = client.metrics.length;
       assert.equal((await time("confirm",() => engine.syncNow(1))).applied,1);
+      if (http) recordConfirmation(measurements, client.metrics.slice(beforeConfirm));
       assert.equal(await countOutbox(db),0);
       assert.equal((await time("resume",() => new SyncEngine({db,transport}).syncNow(1))).error,null);
     }
@@ -93,8 +111,17 @@ async function measure(t,http,grouped = false) {
     assert.equal((await computeAccountBalances(client.db,1))[0].currentBalance,800);
     const summary = { backend:client.backend, n:N, errors:client.errors, retries:client.retries };
     for (const [name,x] of Object.entries(client.measurements)) {
+      assert.equal(x.length,N,name);
       x.sort((a,b) => a-b);
       summary[name] = [((x[49]+x[50])/2).toFixed(3),x[94].toFixed(3)];
+    }
+    if (http) {
+      // Means can be added across these stages. Separate p95s cannot.
+      summary.confirmMeanMs = {};
+      for (const name of ["confirm", ...confirmationPaths, "outsideHttp"]) {
+        const total = client.measurements[name].reduce((sum, ms) => sum + ms, 0);
+        summary.confirmMeanMs[name] = (total / N).toFixed(3);
+      }
     }
     t.diagnostic(JSON.stringify(summary));
     assert.equal(client.errors+client.retries,0);

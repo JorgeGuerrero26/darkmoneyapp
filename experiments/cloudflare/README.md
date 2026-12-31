@@ -28,6 +28,8 @@ npm run test:b --prefix experiments/cloudflare
 node --test --test-name-pattern="paired HTTP" experiments/cloudflare/phase-b/performance.test.mjs
 ```
 
+Las dos pruebas HTTP separan el tiempo de confirmación por envío, descarga de cambios, historial de suscripciones y tiempo fuera del transporte. Verifican las tres llamadas en orden para este conjunto de datos. El diagnóstico da la mediana y el p95 en milisegundos por etapa, además de las medias en `confirmMeanMs`. Para estimar la contribución de cada etapa a la diferencia entre motores se restan las medias. Los percentiles de cada etapa pueden corresponder a vueltas distintas.
+
 El comando B ejecuta los archivos en serie. Informa de fallos de integridad y de las latencias observadas. Que terminen las pruebas funcionales no implica que se cumpla la mejora del 30 %. Para comprobar el criterio ver el [informe B](../../docs/cloudflare/fase-b.md), la [medición](../../docs/cloudflare/medicion-b.md) y el [ensayo de retorno](../../docs/cloudflare/retorno-b.md).
 
 ## Mapa de la fase A

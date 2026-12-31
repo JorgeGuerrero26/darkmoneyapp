@@ -1,5 +1,5 @@
 // Both adapters receive the same POST body and Bearer credential from Node fetch.
-// Only the five synthetic sync calls can reach the local PostgreSQL control.
+// Only the six synthetic sync calls can reach the local PostgreSQL control.
 import { createServer } from "node:http";
 import { once } from "node:events";
 
@@ -43,14 +43,17 @@ export function httpTransport(origin,authorization,metrics) {
   const url = new URL(origin);
   if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw Error("local only");
   async function call(path,args) {
+    const start = performance.now();
     const body = JSON.stringify(args);
     const r = await fetch(origin + "/" + path,{ method:"POST", redirect:"error",
       headers:{ "content-type":"application/json",authorization },body });
     const text = await r.text();
     if (!r.ok) throw Error("local status " + r.status);
-    metrics.push({path,sent:Buffer.byteLength(body),received:Buffer.byteLength(text),
-      ...JSON.parse(r.headers.get("x-local-counts") ?? "{}")});
-    return JSON.parse(text);
+    const value = JSON.parse(text);
+    const elapsedMs = performance.now() - start;
+    metrics.push({ ...JSON.parse(r.headers.get("x-local-counts") ?? "{}"),
+      path,elapsedMs,sent:Buffer.byteLength(body),received:Buffer.byteLength(text) });
+    return value;
   }
   return {
     pullChanges:(ws,cursors,tables,limit) => call("pull_changes",{ws,cursors,tables,limit}),
