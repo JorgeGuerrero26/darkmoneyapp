@@ -4,6 +4,8 @@
 
 **Recomendación.** Mantener PostgreSQL como único escritor. La copia local ya puede completar las 100 páginas del ensayo, consultar saldos y guardar gastos sin recorrer el historial completo en JavaScript. La mejora más grande al reabrir depende de una función opcional del servidor. Sigue desactivada. Este ensayo no demuestra que haya desaparecido la alerta de memoria de Supabase ni que D1 supere el criterio de la fase B.
 
+El [ensayo posterior de confirmación](confirmacion-supabase.md) desglosa el tiempo de guardado y sincronización. Añade una segunda función opcional y repite las pruebas con hasta 10.000 pagos de suscripciones. Las cifras de este documento corresponden a la primera revisión.
+
 ## Qué se corrigió
 
 - En la referencia `3f3d6e01`, la primera descarga de 100.000 movimientos se interrumpió al alcanzar el límite de 50 páginas. [El motor](../../lib/offline/sync-engine.ts) admite ahora hasta 250 páginas por ciclo, de hasta 1.000 filas por tabla. Solo vuelve a pedir tablas con continuación. Rechaza páginas de continuación ausentes, vacías con más datos anunciados y cursores cíclicos. Una página fallida conserva el último punto confirmado.
