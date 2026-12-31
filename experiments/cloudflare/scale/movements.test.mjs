@@ -13,6 +13,8 @@ const { computeAccountBalances, dashboardRowsInRange, listMovementRecords } = re
 const { SyncEngine } = require("../../../lib/offline/sync-engine.ts");
 const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const { DIRECT_MIRRORED_TABLES } = require("../../../lib/offline/schema.ts");
+// Repeat the same flows with the default client path and a server without the new RPC.
+const fullIds = process.env.DM_SCALE_FULL_IDS === "1";
 const samples = 100;
 const stamp = "2025-01-01T12:00:00.000123Z";
 const migration = name => readFile(new URL("../../../supabase/migrations/" + name, import.meta.url), "utf8");
@@ -88,7 +90,7 @@ for (const size of [10000,50000,100000]) test("synthetic movement mirror "+size,
   const uid = randomUUID();
   await pg.addMember(1,uid);
   await seed(pg,size);
-  await pg.admin.exec(await migration("20261231103000_sync_live_ids_since.sql"));
+  if (!fullIds) await pg.admin.exec(await migration("20261231103000_sync_live_ids_since.sql"));
   const plans = await audit(pg,uid);
   const db = createTestDriver();
   t.after(() => db.close());
@@ -106,7 +108,15 @@ for (const size of [10000,50000,100000]) test("synthetic movement mirror "+size,
       tables += names.length;
       return remote.pullChanges(ws,cursors,names,limit);
     },
+    async liveIds(ws,names) {
+      assert.ok(fullIds);
+      const ids = await remote.liveIds(ws,names);
+      requestLive++;
+      bytesLive += Buffer.byteLength(JSON.stringify(ids));
+      return ids;
+    },
     async liveIdsSince(ws,names,token) {
+      if (fullIds) return null;
       const snapshot = await pg.asUser(uid,async () => (await pg.db.query(
         "SELECT public.sync_live_ids_since($1,$2::text[],$3) r", [ws,names,token])).rows[0].r);
       requestLive++;
@@ -124,7 +134,7 @@ for (const size of [10000,50000,100000]) test("synthetic movement mirror "+size,
   }
   const engine = new SyncEngine({db,transport});
   const cold = await timed("cold",()=>engine.syncNow(1));
-  const coldStats = { size, plans, coldMs:Math.round(timings.cold[0]), pages, tables, bytesLive, error:cold.error };
+  const coldStats = { size, fullIds, plans, coldMs:Math.round(timings.cold[0]), pages, tables, bytesLive, error:cold.error };
   t.diagnostic(JSON.stringify(coldStats));
   assert.equal(cold.error,null);
   assert.ok(cold.hydrated);
@@ -174,7 +184,7 @@ for (const size of [10000,50000,100000]) test("synthetic movement mirror "+size,
     assert.equal(resumed.error,null);
     assert.equal(resumed.pulledRows,0);
   }
-  assert.equal(skipped,samples);
+  assert.equal(skipped,fullIds ? 0 : samples);
   assert.equal(requestLive,samples+1);
   const final = await verify(pg,db,size+samples);
   assert.equal(final,opening-123*samples);
@@ -185,11 +195,12 @@ for (const size of [10000,50000,100000]) test("synthetic movement mirror "+size,
     values.sort((a,b)=>a-b);
     latency[name] = [((values[49]+values[50])/2).toFixed(3), values[94].toFixed(3)];
   }
-  t.diagnostic(JSON.stringify({ size, samples, localPlans, sizeBytes, requestLive, skipped, bytesLive, latency, final }));
+  t.diagnostic(JSON.stringify({ size, fullIds, samples, localPlans, sizeBytes, requestLive, skipped, bytesLive, latency, final }));
   // A single remote delete must immediately invalidate the hint on the next foreground sync.
   await pg.admin.exec("DELETE FROM movements WHERE workspace_id=1 AND id=1");
   assert.equal((await engine.syncNow(1,{forceReconcile:true})).error,null);
-  assert.equal(skipped,samples);
+  assert.equal(skipped,fullIds ? 0 : samples);
+  assert.equal(requestLive,samples+2);
   assert.equal(await db.get("SELECT id FROM movements WHERE id=1"),null);
   assert.equal(await verify(pg,db,size+samples-1), final+123);
 });
