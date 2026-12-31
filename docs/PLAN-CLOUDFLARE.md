@@ -92,6 +92,8 @@ El primer objetivo termina con una decisión técnica sobre el piloto. Los bloqu
 
 30-12-2026 · [Diagnóstico parcial](cloudflare/fase-b.md) y [100 muestras por flujo, límites y preparación del candidato](cloudflare/medicion-b.md). El resultado local no cumple el umbral acordado. Faltan las pruebas físicas. El control de gestos no aplica a estos cambios.
 
+30-12-2026 · [Alerta de memoria, optimización de Supabase y mediciones del historial](cloudflare/memoria-supabase.md). Se verificaron los cambios con datos sintéticos. Sigue pendiente correlacionar la memoria comprometida y el intercambio con disco con los tiempos de espera en el servidor. Los cambios están sin desplegar.
+
 - [ ] Correlacionar el panel de memoria y swap de Supabase con CPU, disco, conexiones, bloqueos y cancelaciones. Distinguir memoria de caché, tamaño de base y memoria disponible. Si falta acceso a una métrica, anotarlo.
 - [ ] Comparar la misma versión optimizada contra ambos servicios con los mismos datos, dispositivo, red, región y carga. Separar arranque en frío y en caliente, panel principal, movimientos, guardado local, confirmación remota y regreso del segundo plano.
 - [x] Registrar tamaño de muestra, mediana, percentil 95, errores, reintentos y consumo. Criterio acordado antes de medir el 30-12-2026, 100 repeticiones por flujo crítico en condiciones comparables y reducir al menos un 30 % el tiempo del percentil 95 de los flujos lentos sin empeorar el guardado ni la tasa de errores.
