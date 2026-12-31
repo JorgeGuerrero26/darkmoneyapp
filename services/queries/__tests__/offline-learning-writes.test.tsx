@@ -4,11 +4,25 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Servidor de mentira: registra lo que se le escribe.
 const mockWrites: Array<{ table: string; payload: unknown }> = [];
+const mockReads: string[] = [];
+const mockMissing = new Set<string>();
+function mockResult(table: string) {
+  const error = mockMissing.has(table) ? { code: "PGRST205", message: "Missing public." + table } : null;
+  return { data: error ? null : [], error };
+}
 jest.mock("../../../lib/supabase", () => ({
   supabase: {
     from: (table: string) => ({
+      select: () => {
+        mockReads.push(table);
+        const builder = {
+          eq: () => builder, order: () => builder, limit: () => builder, maybeSingle: () => builder,
+          ...mockResult(table),
+        };
+        return builder;
+      },
       insert: async (payload: unknown) => { mockWrites.push({ table, payload }); return { error: null }; },
-      upsert: async (payload: unknown) => { mockWrites.push({ table, payload }); return { error: null }; },
+      upsert: async (payload: unknown) => { mockWrites.push({ table, payload }); return mockResult(table); },
     }),
   },
 }));
@@ -29,7 +43,7 @@ jest.mock("../../../lib/offline/instance", () => ({
 }));
 
 // eslint-disable-next-line import/first
-import { usePersistDashboardAnalyticsMutation, usePersistLearningFeedbackMutation } from "../workspace-data";
+import { useDashboardAnalyticsQuery, usePersistDashboardAnalyticsMutation, usePersistLearningFeedbackMutation } from "../workspace-data";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const sendAll = async () => {
@@ -41,20 +55,24 @@ const sendAll = async () => {
 
 let learning: ReturnType<typeof usePersistLearningFeedbackMutation>;
 let analytics: ReturnType<typeof usePersistDashboardAnalyticsMutation>;
+let dashboard: ReturnType<typeof useDashboardAnalyticsQuery>;
 function Harness() {
+  dashboard = useDashboardAnalyticsQuery(1, "tester");
   learning = usePersistLearningFeedbackMutation(1, "tester");
-  analytics = usePersistDashboardAnalyticsMutation(1);
+  analytics = usePersistDashboardAnalyticsMutation(1, "tester");
   return null;
 }
 
 let renderer: ReturnType<typeof create>;
 beforeEach(async () => {
   mockWrites.length = 0;
+  mockReads.length = 0;
+  mockMissing.clear();
   mockEngine.online = true;
   mockEngine.pending = [];
   mockEngine.listeners.clear();
   // networkMode "always": la prueba controla la red con el motor de mentira, no con React Query.
-  const client = new QueryClient({ defaultOptions: { mutations: { networkMode: "always", retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { networkMode: "always", retry: false, gcTime: Infinity } } });
   await act(async () => { renderer = create(React.createElement(QueryClientProvider, { client }, React.createElement(Harness))); });
 });
 afterEach(async () => { await act(async () => renderer.unmount()); });
@@ -95,4 +113,36 @@ describe("estadísticas del inicio con el modo sin conexión", () => {
     expect(mockWrites).toHaveLength(1);
     expect(mockWrites[0]).toEqual({ table: "movement_analytics_signals", payload: [expect.objectContaining({ movement_id: 40 })] });
   });
+});
+
+it("omite lecturas y escrituras de tablas ausentes sin bloquear el aprendizaje", async () => {
+  const signals = "movement_analytics_signals";
+  const snapshots = "workspace_analytics_snapshots";
+  const feedbackTable = "movement_learning_feedback";
+  mockMissing.add(signals);
+  mockMissing.add(snapshots);
+  mockReads.length = 0;
+  const data = { signals: [{ movementId: 40 }], snapshot: { snapshotKind: "month_projection", periodKey: "2026-12" } };
+  await act(async () => {
+    for (let i = 0; i < 4; i++) {
+      expect((await dashboard.refetch()).data).toMatchObject({ signals: [], projectionSnapshot: null, available: true });
+      if (i % 2 === 0) expect(await analytics.mutateAsync(data)).toEqual({ persisted: false });
+    }
+    await learning.mutateAsync(feedback(40));
+  });
+  expect(mockReads.filter((table) => table !== feedbackTable)).toEqual([signals, snapshots]);
+  expect(mockReads.filter((table) => table === feedbackTable).length).toBeGreaterThanOrEqual(4);
+  expect(mockWrites.map(({ table }) => table)).toEqual([feedbackTable]);
+});
+
+it("un fallo parcial de escritura no se declara guardado ni desactiva la otra tabla", async () => {
+  mockMissing.add("movement_analytics_signals");
+  const input = { signals: [{ movementId: 1 }], snapshot: { snapshotKind: "month_projection", periodKey: "2026-12" } };
+  await act(async () => {
+    expect(await analytics.mutateAsync(input)).toEqual({ persisted: false });
+    expect(await analytics.mutateAsync(input)).toEqual({ persisted: false });
+  });
+  expect(mockWrites.map(({ table }) => table)).toEqual([
+    "movement_analytics_signals", "workspace_analytics_snapshots", "workspace_analytics_snapshots",
+  ]);
 });

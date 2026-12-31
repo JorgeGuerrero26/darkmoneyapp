@@ -850,7 +850,7 @@ export function AdvancedDashboard({
   const queryClient = useQueryClient();
   const { showToast, showErrorToast } = useToast();
   const updateMovementMutation = useUpdateMovementMutation(workspaceId);
-  const persistDashboardAnalyticsMutation = usePersistDashboardAnalyticsMutation(workspaceId);
+  const persistDashboardAnalyticsMutation = usePersistDashboardAnalyticsMutation(workspaceId, userId);
   const persistLearningFeedbackMutation = usePersistLearningFeedbackMutation(workspaceId, userId);
 
   const currentMonthMovements = useMemo(() => {
@@ -1603,7 +1603,9 @@ export function AdvancedDashboard({
     if (!workspaceId) return;
     if (!afterFirstPaint || userWritesInFlight > 0 || queriesInFlight > 0) return;
     const periodKey = format(new Date(), "yyyy-MM");
+    if (!userId) return;
     const persistKey = JSON.stringify({
+      userId,
       workspaceId,
       periodKey,
       suggestions: categorySuggestions.map((item) => [
@@ -1667,7 +1669,7 @@ export function AdvancedDashboard({
         confidence: projectionModel.confidence,
       },
     });
-  }, [afterFirstPaint, anomalySignals, categorySuggestions, persistDashboardAnalyticsMutation, projectionModel, queriesInFlight, userWritesInFlight, workspaceId]);
+  }, [afterFirstPaint, anomalySignals, categorySuggestions, persistDashboardAnalyticsMutation, projectionModel, queriesInFlight, userId, userWritesInFlight, workspaceId]);
 
   const weeklyPatternInsight = useMemo(() => {
     if (!weeklySpend.hasExpenses) return null;

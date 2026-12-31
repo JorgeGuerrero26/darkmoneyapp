@@ -1,4 +1,5 @@
 ﻿import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { optionalAnalytics } from "./optional-analytics";
 import { parseScheduledChanges } from "../../features/recurring-income/lib/scheduledChanges";
 import { useCallback, useMemo } from "react";
 import { InteractionManager, Platform } from "react-native";
@@ -1972,52 +1973,51 @@ export function useDashboardAnalyticsQuery(
   return useQuery({
     queryKey: ["dashboard-analytics", userScopeKey ?? null, workspaceId],
     meta: { uxBlocking: false },
-    queryFn: async (): Promise<DashboardAnalyticsBundle> => {
+    queryFn: async ({ client }): Promise<DashboardAnalyticsBundle> => {
       const fallback: DashboardAnalyticsBundle = {
         signals: [],
         learningFeedback: [],
         projectionSnapshot: null,
         available: false,
       };
-      if (!supabase || !workspaceId) return fallback;
+      if (!supabase || !workspaceId || !userScopeKey) return fallback;
 
+      const optional = optionalAnalytics(client, userScopeKey, workspaceId);
       const [signalsResult, feedbackResult, snapshotResult] = await Promise.all([
-        supabase
+        optional("movement_analytics_signals", () => supabase!
           .from("movement_analytics_signals")
           .select("id, workspace_id, movement_id, normalized_description, merchant_guess, suggested_category_id, suggested_category_confidence, anomaly_score, signal_reasons, analytics_version, created_at, updated_at")
           .eq("workspace_id", workspaceId)
           .order("updated_at", { ascending: false })
-          .limit(300),
+          .limit(300)),
         supabase
           .from("movement_learning_feedback")
           .select("id, workspace_id, user_id, movement_id, feedback_kind, normalized_description, previous_category_id, accepted_category_id, confidence, source, metadata, created_at")
           .eq("workspace_id", workspaceId)
           .order("created_at", { ascending: false })
           .limit(300),
-        supabase
+        optional("workspace_analytics_snapshots", () => supabase!
           .from("workspace_analytics_snapshots")
           .select("id, workspace_id, snapshot_kind, period_key, expected_balance, conservative_balance, optimistic_balance, committed_inflow, committed_outflow, variable_income_projection, variable_expense_projection, confidence, metadata, analytics_version, generated_at, updated_at")
           .eq("workspace_id", workspaceId)
           .eq("snapshot_kind", "month_projection")
           .order("period_key", { ascending: false })
           .limit(1)
-          .maybeSingle(),
+          .maybeSingle()),
       ]);
 
-      const missingSignals =
-        signalsResult.error && isMissingRelationError(signalsResult.error, "movement_analytics_signals");
+      const missingSignals = signalsResult === null;
       const missingFeedback =
         feedbackResult.error && isMissingRelationError(feedbackResult.error, "movement_learning_feedback");
-      const missingSnapshot =
-        snapshotResult.error && isMissingRelationError(snapshotResult.error, "workspace_analytics_snapshots");
+      const missingSnapshot = snapshotResult === null;
 
-      if (signalsResult.error && !missingSignals) {
+      if (signalsResult?.error) {
         throw new Error(signalsResult.error.message ?? "No se pudieron cargar las señales analíticas.");
       }
       if (feedbackResult.error && !missingFeedback) {
         throw new Error(feedbackResult.error.message ?? "No se pudo cargar el aprendizaje persistido.");
       }
-      if (snapshotResult.error && !missingSnapshot) {
+      if (snapshotResult?.error) {
         throw new Error(snapshotResult.error.message ?? "No se pudo cargar la proyección persistida.");
       }
 
@@ -2618,11 +2618,13 @@ export async function requestMovementBudgetAiRecommendation(
   return invokeEdgeFunction<MovementBudgetAiRecommendationResponse>("movement-budget-ai-recommendation", input);
 }
 
-export function usePersistDashboardAnalyticsMutation(workspaceId: number | null) {
+export function usePersistDashboardAnalyticsMutation(workspaceId: number | null, userId: string | null | undefined) {
+  const client = useQueryClient();
   return useMutation({
     mutationKey: ["persist-dashboard-analytics"],
     mutationFn: async (input: PersistDashboardAnalyticsInput) => {
-      if (!supabase || !workspaceId) return { persisted: false };
+      if (!supabase || !workspaceId || !userId) return { persisted: false };
+      const optional = optionalAnalytics(client, userId, workspaceId);
       // Modo sin conexión: son estadísticas que el inicio recalcula solo; sin internet no se intentan (antes fallaban con
       // «Network request failed»), y las de movimientos que aún no salen del teléfono se omiten (el servidor no los
       // conoce todavía: la llave foránea las rechazaba). Se guardan en el siguiente cálculo, ya con el movimiento allá.
@@ -2631,6 +2633,7 @@ export function usePersistDashboardAnalyticsMutation(workspaceId: number | null)
       const signals = input.signals.filter((signal) => !unsent.has(signal.movementId));
       const nowIso = new Date().toISOString();
 
+      let saved = 0;
       if (signals.length > 0) {
         const payload = signals.map((signal) => ({
           workspace_id: workspaceId,
@@ -2645,13 +2648,13 @@ export function usePersistDashboardAnalyticsMutation(workspaceId: number | null)
           updated_at: nowIso,
         }));
 
-        const { error } = await supabase
+        const result = await optional("movement_analytics_signals", () => supabase!
           .from("movement_analytics_signals")
-          .upsert(payload, { onConflict: "workspace_id,movement_id" });
-
-        if (error && !isMissingRelationError(error, "movement_analytics_signals")) {
-          throw new Error(error.message ?? "No se pudieron persistir las señales analíticas.");
+          .upsert(payload, { onConflict: "workspace_id,movement_id" }));
+        if (result?.error) {
+          throw new Error(result.error.message ?? "No se pudieron persistir las señales analíticas.");
         }
+        if (result) saved += signals.length;
       }
 
       if (input.snapshot) {
@@ -2673,16 +2676,17 @@ export function usePersistDashboardAnalyticsMutation(workspaceId: number | null)
           updated_at: nowIso,
         };
 
-        const { error } = await supabase
+        const result = await optional("workspace_analytics_snapshots", () => supabase!
           .from("workspace_analytics_snapshots")
-          .upsert(payload, { onConflict: "workspace_id,snapshot_kind,period_key" });
-
-        if (error && !isMissingRelationError(error, "workspace_analytics_snapshots")) {
-          throw new Error(error.message ?? "No se pudo persistir el snapshot analítico.");
+          .upsert(payload, { onConflict: "workspace_id,snapshot_kind,period_key" }));
+        if (result?.error) {
+          throw new Error(result.error.message ?? "No se pudo persistir el snapshot analítico.");
         }
+        if (result) saved += 1;
       }
 
-      return { persisted: true };
+      const requested = input.signals.length + (input.snapshot ? 1 : 0);
+      return { persisted: requested > 0 && saved === requested };
     },
   });
 }
