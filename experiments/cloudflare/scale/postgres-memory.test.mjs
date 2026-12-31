@@ -150,15 +150,16 @@ test("PostgreSQL 16 with 500 MiB, paired incremental reads at the same snapshot"
   t.diagnostic(JSON.stringify({before,after:memory(id),results}));
 });
 
-test("PostgreSQL 16 with 500 MiB, versioned subscription history",async t => {
+for (const parents of [1,100]) test(`PostgreSQL 16 with 500 MiB, versioned subscription history across ${parents} parents`,async t => {
   const {id,sql} = await preparePostgres(t);
   sql(await migration("20261231160000_pull_changes_delta.sql"));
   sql(await migration("20261231164600_subscription_history_versions.sql"));
   sql(await migration("20261231165400_subscription_history_cursor.sql"));
-  sql(`INSERT INTO subscriptions(workspace_id) VALUES(1),(2);
+  sql(`INSERT INTO subscriptions(workspace_id) SELECT 1 FROM generate_series(1,${parents});
+    INSERT INTO subscriptions(workspace_id) VALUES(2);
     INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
-      SELECT 1,'2024-01-01'::date+i,19.29 FROM generate_series(1,10000) i;
-    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(2,'2024-01-01',999.99);
+      SELECT 1+(i-1)%${parents},'2024-01-01'::date+i,19.29 FROM generate_series(1,10000) i;
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(${parents+1},'2024-01-01',999.99);
     VACUUM ANALYZE subscription_occurrences;`);
   const before = memory(id);
   const results = JSON.parse(sql(`${asUser}
@@ -222,5 +223,5 @@ test("PostgreSQL 16 with 500 MiB, versioned subscription history",async t => {
       jsonb_build_object('since','${new Date(initial.since).toISOString()}'::timestamptz)),ARRAY[]::text[],1000,
       '${initial.history_token}') #> '{subscription_history,rows}'`));
   assert.deepEqual(edit.map(r=>[r.id,r.expected_amount]),[[1,"19.36"]]);
-  t.diagnostic(JSON.stringify({before,after,results}));
+  t.diagnostic(JSON.stringify({parents,before,after,results}));
 });
