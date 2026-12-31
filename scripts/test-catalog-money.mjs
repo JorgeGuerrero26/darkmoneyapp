@@ -29,7 +29,12 @@ const history = load(resolve(root, "services/queries/catalog-history.ts"));
 const money = load(resolve(root, "lib/catalog-money.ts"));
 const categories = load(resolve(root, "features/categories/lib/category-analytics.ts"));
 const currency = load(resolve(root, "lib/analytics-currency.ts"));
-const allRows = Array.from({ length: 1501 }, (_, id) => ({ id, workspace_id: 42, status: "posted", occurred_at: "2020-01-01", category_id: 7 }));
+const stamp = "2020-01-01T00:00:00.123456+00:00";
+const allRows = Array.from({ length: 1501 }, (_, i) => ({ id:1501-i, workspace_id:42, status:"posted", occurred_at:stamp, category_id:7 }));
+const windowRows = (filter,limit) => {
+  const id = filter ? Number(filter.match(/id\.lt\.(\d+)/)[1]) : Infinity;
+  return allRows.filter(r => r.id < id).slice(0,limit);
+};
 let pages = 0;
 assert.deepEqual(await history.fetchAllPages(async (from, to) => {
   pages++; return { data: allRows.slice(from, to + 1), error: null };
@@ -41,7 +46,10 @@ const client = { from(table) {
   assert.equal(table, "movements");
   const query = {};
   for (const method of ["select", "eq", "not", "order"]) query[method] = (...args) => { calls.push([method, ...args]); return query; };
-  query.range = async (from, to) => ({ data: allRows.slice(from, to + 1), error: null });
+  let filter;
+  query.or = value => { filter = value; return query; };
+  query.lte = () => query;
+  query.range = async (from, to) => ({ data: windowRows(filter,to-from+1), error: null });
   return query;
 } };
 assert.equal((await history.fetchCatalogMovementRows(client, 42, "category_id")).data.length, 1501);
@@ -56,8 +64,7 @@ const remote = createClient("https://example.test", "test", {
   global: { fetch: async (input) => {
     const params = new URL(input).searchParams;
     requests.push(params);
-    const offset = Number(params.get("offset"));
-    return Response.json(allRows.slice(offset, offset + Number(params.get("limit"))));
+    return Response.json(windowRows(params.getAll("or")[1],Number(params.get("limit"))));
   } },
 });
 const readHistory = history.createCatalogHistoryReader(remote, 42);
@@ -67,7 +74,12 @@ const [byCategory, bySubscription, byContact] = await Promise.all([
 assert.equal(byCategory.data.length, 1501);
 assert.deepEqual(bySubscription.data, []);
 assert.deepEqual(byContact.data, []);
-assert.deepEqual(requests.map((params) => Number(params.get("offset"))), [0, 500, 1000, 1500]);
+assert.deepEqual(byCategory.data,allRows);
+assert.deepEqual(requests.map((params) => Number(params.get("offset"))), [0, 0, 0, 0]);
+for (const [i,id] of [1002,502,2].entries()) {
+  assert.equal(requests[i+1].get("occurred_at"),"lte."+stamp);
+  assert.equal(requests[i+1].getAll("or")[1],`(occurred_at.lt.${stamp},and(occurred_at.eq.${stamp},id.lt.${id}))`);
+}
 for (const params of requests) {
   assert.equal(params.get("workspace_id"), "eq.42");
   assert.equal(params.get("status"), "eq.posted");
@@ -76,6 +88,26 @@ for (const params of requests) {
 assert.equal(money.catalogMovementAmount({ movementType: "obligation_payment", sourceAmount: 0, destinationAmount: 50 }), 50);
 assert.equal(money.catalogMovementAmount({ movementType: "expense", sourceAmount: 20, destinationAmount: null }), 20);
 assert.deepEqual(money.currencyTotals([{ amount: 10, currencyCode: "USD", amountInBaseCurrency: null }, { amount: 20, currencyCode: "PEN" }], "PEN"), [{ currencyCode: "USD", amount: 10 }, { currencyCode: "PEN", amount: 20 }]);
+// Con el mismo milisegundo, respetar el microsegundo y volver a admitir IDs mayores al cambiar de instante.
+const differentStamps = allRows.map((row,i) => ({
+  ...row, id: i < 500 ? row.id : row.id + 10000,
+  occurred_at: i < 500 ? stamp : stamp.replace("123456","123455"),
+}));
+let failPage = false;
+const mixed = createClient("https://example.test","test",{
+  auth:{persistSession:false,autoRefreshToken:false},
+  global:{fetch:async input => {
+    const p = new URL(input).searchParams;
+    const boundary = p.get("occurred_at")?.slice(4);
+    const id = Number(p.getAll("or")[1]?.match(/id\.lt\.(\d+)/)?.[1]);
+    if (boundary && failPage) return Response.json(differentStamps.slice(0,500));
+    return Response.json(differentStamps.filter(r => !boundary || r.occurred_at < boundary ||
+      (r.occurred_at === boundary && r.id < id)).slice(0,500));
+  }},
+});
+assert.deepEqual((await history.createCatalogHistoryReader(mixed,42)("category_id")).data,differentStamps);
+failPage = true;
+await assert.rejects(history.createCatalogHistoryReader(mixed,42)("category_id"), /repetidas/);
 const rows = [
   { id: 1, categoryId: 7, occurredAt: "2020-01-01", movementType: "expense", sourceAmount: 200, destinationAmount: null, amountCurrencyCode: "PEN", amountInBaseCurrency: 200 },
   { id: 2, categoryId: 7, occurredAt: "2026-10-01T04:59:59Z", movementType: "obligation_payment", sourceAmount: 0, destinationAmount: 50, amountCurrencyCode: "PEN", amountInBaseCurrency: 50 },

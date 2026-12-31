@@ -37,17 +37,45 @@ async function loadCatalogRows(
 ) {
   // Conservar todas las partes locales, incluso anuladas, para validar los pagos divididos.
   const local = await offlineRuntime.listRows(workspaceId, "movements").catch(() => null);
-  const rows = local ?? await fetchAllPages<CatalogMovementRow>((from, to) => {
+  // Continuar justo después de (occurred_at,id) evita volver a ordenar y descartar las páginas anteriores.
+  // No pasar el timestamp por Date: PostgreSQL puede distinguir microsegundos dentro del mismo ms.
+  const visited = new Set<number>();
+  let cursor: { stamp: string; id: number } | undefined;
+  const rows = local ?? await fetchAllPages<CatalogMovementRow>(async (from, to) => {
     let query = client.from("movements").select(fields).eq("workspace_id", workspaceId);
     query = columns.length === 1
       ? query.not(columns[0], "is", null)
       : query.or(columns.map((column) => `${column}.not.is.null`).join(","));
     if (postedOnly) query = query.eq("status", "posted");
-    return query.order("occurred_at", { ascending: false })
-      .order("id", { ascending: false }).range(from, to);
+    if (cursor) {
+      const { stamp, id } = cursor;
+      query = query.lte("occurred_at", stamp)
+        .or(`occurred_at.lt.${stamp},and(occurred_at.eq.${stamp},id.lt.${id})`);
+    }
+    const result = await query.order("occurred_at", { ascending: false })
+      .order("id", { ascending: false }).range(0, to - from);
+    if (result.error) throw result.error;
+    const page = result.data ?? [];
+    for (const row of page) {
+      if (row.workspace_id !== workspaceId) throw new Error("El historial no pertenece al espacio consultado.");
+      if (visited.has(row.id)) throw new Error("El historial contiene filas repetidas. Actualiza antes de usar sus totales.");
+      visited.add(row.id);
+    }
+    if (page.length === to - from + 1) {
+      const last = page[page.length - 1];
+      const stamp = last.occurred_at;
+      if (typeof stamp !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(stamp) ||
+          !Number.isSafeInteger(last.id) || last.id <= 0) {
+        throw new Error("No se pudo continuar el historial de movimientos.");
+      }
+      cursor = { stamp, id: last.id };
+    }
+    return result;
   });
-  if (rows.some((row) => row.workspace_id !== workspaceId)) throw new Error("El historial no pertenece al espacio consultado.");
-  if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error("El historial contiene filas repetidas. Actualiza antes de usar sus totales.");
+  if (local) {
+    if (local.some(row => row.workspace_id !== workspaceId)) throw new Error("El historial no pertenece al espacio consultado.");
+    if (new Set(local.map(row => row.id)).size !== local.length) throw new Error("El historial contiene filas repetidas. Actualiza antes de usar sus totales.");
+  }
   return { rows: rows as CatalogMovementRow[], local: local != null };
 }
 

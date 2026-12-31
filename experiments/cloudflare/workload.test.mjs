@@ -43,7 +43,10 @@ async function scenario(workspace, user, shared) {
         const ws = Number(q.get("workspace_id").slice(3));
         const group = q.get("metadata->>split_group");
         const start = Number(q.get("offset"));
-        const data = rows.filter(r => owners.get(ws)?.includes(session) && r.workspace_id === ws &&
+        // This fixture has one timestamp. The tie-breaker alone must carry the whole page.
+        const cursor = q.getAll("or").find(value => value.includes("id.lt."));
+        const before = cursor ? Number(cursor.match(/id\.lt\.(\d+)/)[1]) : Infinity;
+        const data = rows.filter(r => r.id < before && owners.get(ws)?.includes(session) && r.workspace_id === ws &&
           (!q.has("status") || q.get("status") === "eq." + r.status) &&
           (group ? group === "in.(pair)" && r.metadata.split_group === "pair" :
             columns.some(c => (q.has(c) || q.get("or")?.includes(c + ".")) && r[c] != null)));
