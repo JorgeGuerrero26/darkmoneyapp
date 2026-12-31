@@ -80,3 +80,49 @@ it("keeps movement versions opt-in and only falls back for missing RPCs", async 
     else process.env.EXPO_PUBLIC_OFFLINE_MOVEMENT_VERSIONS = prior;
   }
 });
+
+it("uses the incremental RPC only for warm multi-table reads and handles missing functions", async () => {
+  const prior = process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA;
+  const next = { since:"2026-12-31T00:00:00.000Z",after_id:7 };
+  const cursors = { accounts:next,movements:next,subscription_occurrences:next };
+  const tables = ["movements","accounts"];
+  const page = { rows:[],next,has_more:false };
+  const data = { server_time:next.since,tables:{ movements:page,accounts:page } };
+  const reply = (value: unknown,code?: string) => mockRpc.mockReturnValueOnce({
+    abortSignal:async () => ({ data:value,error:code ? { code } : null }),
+  });
+  const read = () => supabaseSyncTransport.pullChanges(1,cursors,tables,1000);
+  try {
+    process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA = "0";
+    reply(data);
+    await read();
+    process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA = "1";
+    reply(data);
+    await supabaseSyncTransport.pullChanges(1,{},tables,1000);
+    reply(data);
+    await supabaseSyncTransport.pullChanges(1,cursors,["movements"],1000);
+    expect(mockRpc.mock.calls.map(call => call[0])).toEqual(["pull_changes","pull_changes","pull_changes"]);
+    reply(data);
+    await expect(read()).resolves.toBe(data);
+    expect(mockRpc).toHaveBeenLastCalledWith("pull_changes_delta",{
+      p_workspace_id:1,p_cursors:cursors,p_tables:tables,p_limit:1000,p_with_history:true,
+    });
+    for (const code of ["42883","PGRST202"]) {
+      reply(null,code);
+      reply(data);
+      await expect(read()).resolves.toBe(data);
+      expect(mockRpc.mock.calls.slice(-2).map(call => call[0])).toEqual(["pull_changes_delta","pull_changes"]);
+    }
+    for (const code of ["42501","08006"]) {
+      reply(null,code);
+      await expect(read()).rejects.toMatchObject({code});
+    }
+    reply({tables:{movements:page}});
+    await expect(read()).rejects.toThrow("incompleta");
+    reply({tables:{movements:page,accounts:{...page,rows:[{id:5,workspace_id:2}]}}});
+    await expect(read()).rejects.toThrow("incompleta");
+  } finally {
+    if (prior === undefined) delete process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA;
+    else process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA = prior;
+  }
+});

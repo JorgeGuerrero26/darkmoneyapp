@@ -4,15 +4,14 @@ import type { ServerRow } from "./movement-store";
 
 export type PullCursor = { since: string | null; after_id: number };
 
+type PullPage = { rows: ServerRow[]; has_more: boolean; next: { since: string | null; after_id: number | null } };
+export type SubscriptionOccurrencePull = PullPage & { live_ids: number[] };
+
 export type PullResponse = {
   server_time: string;
-  tables: Record<
-    string,
-    { rows: ServerRow[]; has_more: boolean; next: { since: string | null; after_id: number | null } }
-  >;
+  tables: Record<string, PullPage>;
+  subscription_history?: SubscriptionOccurrencePull;
 };
-
-export type SubscriptionOccurrencePull = PullResponse["tables"][string] & { live_ids: number[] };
 
 export type PushOp = {
   op_id: string;

@@ -20,7 +20,7 @@ import {
 } from "./movement-store";
 import { MIRRORED_TABLES, DIRECT_MIRRORED_TABLES, WRITABLE_RESOURCE_TABLES, isMirroredTable, migrate, type MirroredTable } from "./schema";
 import type { SqlDriver, SqlExecutor } from "./sql-driver";
-import type { PullCursor, PushOp, PushResult, SyncChange, SyncReport, SyncTransport } from "./sync-types";
+import type { PullCursor, PushOp, PushResult, SubscriptionOccurrencePull, SyncChange, SyncReport, SyncTransport } from "./sync-types";
 
 const PULL_PAGE_LIMIT = 1000;
 const PUSH_BATCH_LIMIT = 100;
@@ -156,8 +156,8 @@ export class SyncEngine {
         // Un fallo al enviar no impide intentar traer cambios; el error se informa al final.
         report.error = error instanceof Error ? error.message : String(error);
       }
-      await this.pull(workspaceId, report);
-      await this.pullSubscriptionHistory(workspaceId, report);
+      const history = await this.pull(workspaceId, report);
+      await this.pullSubscriptionHistory(workspaceId, report, history);
       await this.reconcileDeletions(workspaceId, report, forceReconcile);
       // Pending rows already own their IDs. Replenishing unused IDs is background
       // work and must not delay delivery of what the user just saved.
@@ -449,9 +449,10 @@ export class SyncEngine {
     return cursors;
   }
 
-  private async pull(workspaceId: number, report: SyncReport): Promise<void> {
+  private async pull(workspaceId: number, report: SyncReport): Promise<SubscriptionOccurrencePull | undefined> {
     const changed = new Set<string>();
     let complete = false;
+    let history: SubscriptionOccurrencePull | undefined;
     let pending = [...DIRECT_MIRRORED_TABLES];
     const seen = new Set<string>();
     for (let page = 0; page < MAX_PULL_PAGES; page++) {
@@ -499,34 +500,45 @@ export class SyncEngine {
 
       pending = more;
       if (!pending.length) {
+        history = response.subscription_history;
         complete = true;
         break;
       }
     }
     if (changed.size > 0) this.onChange({ kind: "data", tables: [...changed] });
     if (!complete) throw new Error("La descarga de cambios no terminó (demasiadas páginas).");
+    return history;
   }
 
   /** Lectura del hijo mediante el padre; un servidor anterior simplemente no ofrece este RPC. */
-  private async pullSubscriptionHistory(workspaceId: number, report: SyncReport): Promise<void> {
+  private async pullSubscriptionHistory(workspaceId: number, report: SyncReport, initial?: SubscriptionOccurrencePull): Promise<void> {
     if (!this.transport.pullSubscriptionOccurrences) return;
     const table = "subscription_occurrences";
     const seen = new Set<string>();
     let changed = false;
     for (let page = 0; page < MAX_PULL_PAGES; page++) {
       const cursor = (await this.loadCursors(workspaceId))[table];
-      const part = await this.transport.pullSubscriptionOccurrences(workspaceId, cursor, PULL_PAGE_LIMIT);
+      const part = page === 0 && initial ? initial
+        : await this.transport.pullSubscriptionOccurrences(workspaceId, cursor, PULL_PAGE_LIMIT);
       if (!part) {
         if (page !== 0) throw new Error("Falta una página del historial de suscripciones.");
         return;
+      }
+      if (typeof part.has_more !== "boolean" || !part.next || !Array.isArray(part.rows) ||
+          part.rows.some(row => Number(row.workspace_id) !== workspaceId || !Number.isSafeInteger(row.id) || Number(row.id) <= 0) ||
+          !Array.isArray(part.live_ids) || part.live_ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+        throw new Error("Historial de suscripciones inválido.");
+      }
+      const live = part.has_more ? null : new Set(part.live_ids);
+      if (live && part.rows.some(row => !live.has(Number(row.id)))) {
+        throw new Error("Historial de suscripciones inválido.");
       }
       if (part.has_more) checkContinuation(seen, table, cursor, part);
       await this.db.transaction(async tx => {
         await upsertMirrorRows(tx, table, part.rows);
         await tx.run("insert or replace into sync_cursors(workspace_id,table_name,since,after_id) values(?,?,?,?)",
           [workspaceId, table, part.next.since, Number(part.next.after_id ?? 0)]);
-        if (!part.has_more) {
-          const live = new Set(part.live_ids.map(Number));
+        if (live) {
           const stale = (await localIds(tx, table, workspaceId)).filter(id => !live.has(id));
           await deleteMirrorRows(tx, table, stale);
           changed ||= stale.length > 0;

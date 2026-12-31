@@ -69,13 +69,34 @@ export const supabaseSyncTransport: SyncTransport = {
     return ids.map(Number);
   },
 
-  pullChanges(workspaceId: number, cursors: Record<string, PullCursor>, tables: readonly string[], limit: number) {
-    return rpc<PullResponse>("pull_changes", {
+  async pullChanges(workspaceId: number, cursors: Record<string, PullCursor>, tables: readonly string[], limit: number) {
+    const args = {
       p_workspace_id: workspaceId,
       p_cursors: cursors,
       p_tables: [...tables],
       p_limit: limit,
-    });
+    };
+    // La primera carga y las continuaciones de una tabla ya usan la ruta directa.
+    if (process.env.EXPO_PUBLIC_OFFLINE_PULL_DELTA === "1" && tables.length > 1 &&
+        tables.some(table => cursors[table]?.since)) {
+      try {
+        const result = await rpc<PullResponse>("pull_changes_delta", {
+          ...args, p_with_history: !!cursors.subscription_occurrences?.since,
+        });
+        if (!result?.tables || tables.some(table => {
+          const page = result.tables[table];
+          return !page?.next || typeof page.has_more !== "boolean" || !Array.isArray(page.rows) ||
+            page.rows.some(row => Number(row.workspace_id) !== workspaceId);
+        })) {
+          throw new Error("Descarga incremental incompleta.");
+        }
+        return result;
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code !== "PGRST202" && code !== "42883") throw error;
+      }
+    }
+    return rpc<PullResponse>("pull_changes", args);
   },
 
   async liveIdsSince(workspaceId, tables, token) {

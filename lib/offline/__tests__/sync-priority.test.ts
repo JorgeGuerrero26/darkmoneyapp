@@ -261,3 +261,43 @@ it("commits the whole page and its cursors together, including a retry after a l
     for (const name of names) expect(await engine.isTableHydrated(1,name)).toBe(true);
   } finally { await db.close(); }
 });
+
+it("consumes bundled history once, continues with the child cursor and rejects invalid snapshots", async () => {
+  const db = createTestDriver();
+  const rpc = transport();
+  const engine = new SyncEngine({ db, transport:rpc });
+  const table = "subscription_occurrences";
+  const since = new Date(NOW).toISOString();
+  const row = (id: number) => ({ id, workspace_id:1, updated_at:since, expected_amount:"10.25" });
+  const first = { rows:[row(1)], has_more:true, next:{since,after_id:1}, live_ids:[1,2] };
+  const last = { rows:[row(2)], has_more:false, next:{since,after_id:2}, live_ids:[1,2] };
+  const bundle = (history: typeof last) => rpc.pullChanges.mockResolvedValueOnce({
+    server_time:since,tables:{},subscription_history:history,
+  });
+  rpc.pullSubscriptionOccurrences = jest.fn(async () => last);
+  const ids = () => db.all("select id from subscription_occurrences order by id");
+  try {
+    bundle(first);
+    expect(await engine.syncNow(1)).toMatchObject({error:null,pulledRows:2});
+    expect(rpc.pullSubscriptionOccurrences).toHaveBeenCalledTimes(1);
+    expect(rpc.pullSubscriptionOccurrences).toHaveBeenCalledWith(1,first.next,1000);
+    expect(await ids()).toEqual([{id:1},{id:2}]);
+    for (const bad of [
+      { ...last, live_ids:[0] },
+      { ...last, live_ids:[] },
+      { ...last, rows:[{ ...row(1), workspace_id:2 }],live_ids:[] },
+      { ...last, live_ids:[Number.MAX_SAFE_INTEGER + 1] },
+    ]) {
+      bundle({ ...bad, next:{since,after_id:3} });
+      expect((await engine.syncNow(1)).error).toMatch(/inválido/);
+      expect(await ids()).toEqual([{id:1},{id:2}]);
+      expect(await db.get("select after_id from sync_cursors where table_name=?",[table])).toEqual({after_id:2});
+    }
+    bundle({ ...last,rows:[],live_ids:[2] });
+    expect((await engine.syncNow(1)).error).toBeNull();
+    expect(await ids()).toEqual([{id:2}]);
+    expect(rpc.pullSubscriptionOccurrences).toHaveBeenCalledTimes(1);
+    await engine.syncNow(1);
+    expect(rpc.pullSubscriptionOccurrences).toHaveBeenCalledTimes(2);
+  } finally { await db.close(); }
+});
