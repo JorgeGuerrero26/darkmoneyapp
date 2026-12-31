@@ -48,15 +48,17 @@ export async function warmAuthToken(): Promise<void> {
   if (warming) return warming;
 
   warming = (async () => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
         supabase.auth.getSession(),
-        new Promise((resolve) => setTimeout(resolve, WARM_MAX_MS)),
+        new Promise<void>((resolve) => { timeout = setTimeout(resolve, WARM_MAX_MS); }),
       ]);
       lastWarmAt = Date.now();
     } catch {
       // Da igual por qué falló: la consulta lo intentará por su cuenta y su error sí será real.
     } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
       warming = null;
     }
   })();

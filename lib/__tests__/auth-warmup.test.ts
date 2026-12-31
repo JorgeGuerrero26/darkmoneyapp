@@ -52,6 +52,17 @@ describe("calentar el token de auth", () => {
     expect(getSessionCalls).toBe(1);
   });
 
+  it("cancela el temporizador al resolver la sesión", async () => {
+    jest.useFakeTimers();
+    try {
+      const pending = warmAuthToken();
+      expect(jest.getTimerCount()).toBe(1);
+      resolveSession?.();
+      await pending;
+      expect(jest.getTimerCount()).toBe(0);
+    } finally { jest.useRealTimers(); }
+  });
+
   it("no se cuelga para siempre si el lock no se libera", async () => {
     jest.useFakeTimers();
     const pending = warmAuthToken();
