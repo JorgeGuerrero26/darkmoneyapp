@@ -52,19 +52,24 @@ export function MovementAttachmentsSheet({
   // Se parte de lo que ya hay guardado, igual que hace el formulario al editar.
   useEffect(() => {
     if (!visible || loading || onRetry) return;
-    const key = `${movementId}:${existing.map((file) => file.filePath).join("|")}`;
+    const key = JSON.stringify([workspaceId, movementId, existing.map((file) => [file.filePath, file.signedUrl])]);
     if (hydratedRef.current === key) return;
     hydratedRef.current = key;
-    setAttachments(existing.map((file) => ({
+    const refreshed = existing.map((file) => ({
       uri: file.signedUrl,
       storagePath: file.filePath,
       isUploading: false,
-    })));
-  }, [existing, loading, movementId, onRetry, visible]);
+    }));
+    setAttachments(refreshed);
+    setPreview((current) => current?.storagePath
+      ? refreshed.find((file) => file.storagePath === current.storagePath) ?? null
+      : current);
+  }, [existing, loading, movementId, onRetry, visible, workspaceId]);
 
   useEffect(() => {
     if (!visible) {
       hydratedRef.current = null;
+      setAttachments([]);
       setPreview(null);
     }
   }, [visible]);
