@@ -1,5 +1,7 @@
 # Laboratorio local de sincronización de DarkMoney
 
+Para medir el cliente actual frente a la conciliación opcional, seguir la [reproducción local de las pruebas de escala](../../docs/cloudflare/escala-supabase.md#reproducción-local). Los ensayos con 10.000, 50.000 y 100.000 movimientos y el límite de 500 MiB se ejecutan por separado de la verificación ordinaria.
+
 Solo datos sintéticos. Node 26.12.1 y npm 11.20.0 en Windows, con dependencias del proyecto móvil instaladas. Desde DarkMoneyApp ejecutar
 
 ```sh

@@ -2,6 +2,8 @@
 
 30 de diciembre de 2026. Pruebas con datos sintéticos en Windows, Node 26 y PostgreSQL local mediante PGlite. Cambios preparados en la rama `codex/supabase-memoria`. Producción sigue con la versión anterior. Sin migraciones remotas, contrataciones ni publicación de clientes.
 
+**Actualización del 31 de diciembre.** La [prueba con PostgreSQL limitado a 500 MiB](escala-supabase.md#prueba-independiente-de-memoria-con-postgresql-16) redujo el volumen de las 100 comprobaciones sin borrados de 68.897.000 a 17.700 bytes con una función opcional. Ambos contenedores conservaron margen. Las diferencias iniciales de caché impiden calcular el ahorro de RAM en Supabase.
+
 ## Qué sabemos del servidor
 
 En la captura aportada por el usuario del 30 de diciembre, de 07:54 a 08:54, el indicador de memoria comprometida muestra 1,31 GB y la alerta SEVERE. El promedio de RAM usada fue 38 %, el de CPU 6 %, el de disco ocupado 4 % y el máximo observado de conexiones 7. La gráfica de compromiso se mantiene cerca de las líneas de alerta y muestra varios picos. La captura no da el valor exacto del límite ni los cambios por segundo de las páginas enviadas a swap.
