@@ -31,7 +31,7 @@ function memory(id) {
   return result;
 }
 
-for (const candidate of [false,true]) test("PostgreSQL 16 with 500 MiB, "+(candidate?"validated version":"full IDs"), async t => {
+async function preparePostgres(t) {
   const id = docker(["run","-d","--pull=never","--network","none","--memory","500m","--memory-swap","500m",
     "--log-driver","none","-e","POSTGRES_PASSWORD","postgres:16-alpine","-c","shared_buffers=64MB",
     "-c","work_mem=4MB","-c","listen_addresses="],{ env:{...process.env,POSTGRES_PASSWORD:randomBytes(32).toString("hex")} });
@@ -57,6 +57,11 @@ for (const candidate of [false,true]) test("PostgreSQL 16 with 500 MiB, "+(candi
       SELECT 1,'expense','2024-01-01',1.23,'fixture-'||i FROM generate_series(1,${count}) i;
     INSERT INTO movements(workspace_id,movement_type,occurred_at,source_amount) VALUES(2,'expense','2024-01-01',1.00);
     VACUUM ANALYZE movements;`);
+  return { id,sql };
+}
+
+for (const candidate of [false,true]) test("PostgreSQL 16 with 500 MiB, "+(candidate?"validated version":"full IDs"), async t => {
+  const { id,sql } = await preparePostgres(t);
   sql(await migration("20261231103000_sync_live_ids_since.sql"));
   const before = memory(id);
   const query = candidate ? "public.sync_live_ids_since(1,ARRAY['movements'],marker)" :
@@ -92,4 +97,55 @@ for (const candidate of [false,true]) test("PostgreSQL 16 with 500 MiB, "+(candi
     'tempFiles',temp_files,'tempBytes',temp_bytes,'deadlocks',deadlocks)
     FROM pg_stat_database WHERE datname=current_database();`));
   t.diagnostic(JSON.stringify({candidate,count,before,after,summary,stats}));
+});
+
+test("PostgreSQL 16 with 500 MiB, paired incremental reads at the same snapshot", async t => {
+  const { id,sql } = await preparePostgres(t);
+  sql(await migration("20261231160000_pull_changes_delta.sql"));
+  sql(`INSERT INTO subscriptions(workspace_id) VALUES(1),(2);
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
+      SELECT 1,'2024-01-01'::date+i,19.29 FROM generate_series(1,10000) i;
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(2,'2024-01-01',999.99);
+    VACUUM ANALYZE subscription_occurrences;`);
+  const before = memory(id);
+  const results = JSON.parse(sql(`${asUser}
+    CREATE TEMP TABLE reads(candidate boolean, elapsed double precision);
+    DO $$
+    DECLARE
+      cursors jsonb; ref jsonb; history jsonb; combined jsonb;
+      started timestamptz; candidate boolean; elapsed_ms double precision;
+    BEGIN
+      SELECT jsonb_object_agg(table_name,jsonb_build_object('since',now(),'after_id',0)) INTO cursors FROM public.sync_tables;
+      SELECT cursors || jsonb_build_object(
+        'movements',jsonb_build_object('since',updated_at,'after_id',id),
+        'subscription_occurrences',jsonb_build_object('since',now(),'after_id',0))
+        INTO cursors FROM public.movements WHERE id=99999;
+      FOR i IN 1..101 LOOP
+        FOR j IN 1..2 LOOP
+          candidate := (i%2=0) = (j=1);
+          started := clock_timestamp();
+          IF candidate THEN
+            combined := public.pull_changes_delta(1,cursors,NULL,1000,true);
+          ELSE
+            ref := public.pull_changes(1,cursors,NULL,1000);
+            history := public.pull_subscription_occurrences(1,cursors->'subscription_occurrences',1000);
+          END IF;
+          elapsed_ms := extract(epoch FROM clock_timestamp()-started)*1000;
+          IF i>1 THEN INSERT INTO reads VALUES(candidate,elapsed_ms); END IF;
+        END LOOP;
+        IF (combined - 'subscription_history') IS DISTINCT FROM ref OR
+           (combined->'subscription_history') IS DISTINCT FROM history OR
+           jsonb_array_length(ref#>'{tables,movements,rows}') IS DISTINCT FROM 1 OR
+           jsonb_array_length(history->'live_ids') IS DISTINCT FROM 10000 THEN
+          RAISE EXCEPTION 'Inconsistent incremental read';
+        END IF;
+      END LOOP;
+    END $$;
+    SELECT json_agg(r ORDER BY candidate) FROM (
+      SELECT candidate,count(*) n,percentile_cont(.5) WITHIN GROUP (ORDER BY elapsed) AS median,
+             percentile_disc(.95) WITHIN GROUP (ORDER BY elapsed) AS p95
+      FROM reads GROUP BY candidate
+    ) r;`));
+  assert.deepEqual(results.map(r=>[r.candidate,r.n]),[[false,100],[true,100]]);
+  t.diagnostic(JSON.stringify({before,after:memory(id),results}));
 });
