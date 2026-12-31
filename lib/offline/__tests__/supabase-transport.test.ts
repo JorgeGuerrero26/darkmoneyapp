@@ -53,3 +53,30 @@ it("retains backend error codes for existing rejection/compatibility handling", 
   mockRpc.mockReturnValue({ abortSignal: () => Promise.resolve({ data: null, error: { code: "42501", message: "denied" } }) });
   await expect(supabaseSyncTransport.pushBatch([])).rejects.toMatchObject({ code: "42501", message: "denied" });
 });
+
+it("keeps movement versions opt-in and only falls back for missing RPCs", async () => {
+  const prior = process.env.EXPO_PUBLIC_OFFLINE_MOVEMENT_VERSIONS;
+  const read = () => supabaseSyncTransport.liveIdsSince!(7,["movements"],null);
+  try {
+    process.env.EXPO_PUBLIC_OFFLINE_MOVEMENT_VERSIONS = "0";
+    await expect(read()).resolves.toBeNull();
+    expect(mockRpc).not.toHaveBeenCalled();
+    process.env.EXPO_PUBLIC_OFFLINE_MOVEMENT_VERSIONS = "1";
+    const data = { ids:{ movements:[1] }, movements_unchanged:false, movement_token:"b".repeat(64) };
+    mockRpc.mockReturnValueOnce({ abortSignal:async()=>({ data,error:null }) });
+    await expect(read()).resolves.toEqual(data);
+    expect(mockRpc).toHaveBeenCalledWith("sync_live_ids_since",{
+      p_workspace_id:7,p_tables:["movements"],p_movement_token:null,
+    });
+    for (const code of ["PGRST202","42883","42501"]) {
+      mockRpc.mockReturnValueOnce({ abortSignal:async()=>({ data:null,error:{ code } }) });
+      if (code === "42501") await expect(read()).rejects.toMatchObject({ code });
+      else await expect(read()).resolves.toBeNull();
+    }
+    mockRpc.mockReturnValueOnce({ abortSignal:async()=>({ data:{},error:null }) });
+    await expect(read()).rejects.toThrow("incompleta");
+  } finally {
+    if (prior === undefined) delete process.env.EXPO_PUBLIC_OFFLINE_MOVEMENT_VERSIONS;
+    else process.env.EXPO_PUBLIC_OFFLINE_MOVEMENT_VERSIONS = prior;
+  }
+});

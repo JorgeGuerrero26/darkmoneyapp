@@ -1,6 +1,6 @@
 import { supabase } from "../supabase";
 import { resolveFetchTimeoutMs } from "../fetch-timeout-budget";
-import type { PullCursor, PullResponse, PushOp, PushResult, SyncTransport, SubscriptionOccurrencePull } from "./sync-types";
+import type { LiveIdSnapshot, PullCursor, PullResponse, PushOp, PushResult, SyncTransport, SubscriptionOccurrencePull } from "./sync-types";
 
 /**
  * Las RPC de la Fase 1 sobre el cliente de Supabase de la app (mismo token, mismos plazos de red).
@@ -76,6 +76,23 @@ export const supabaseSyncTransport: SyncTransport = {
       p_tables: [...tables],
       p_limit: limit,
     });
+  },
+
+  async liveIdsSince(workspaceId, tables, token) {
+    if (process.env.EXPO_PUBLIC_OFFLINE_MOVEMENT_VERSIONS !== "1") return null;
+    try {
+      const result = await rpc<LiveIdSnapshot>("sync_live_ids_since", {
+        p_workspace_id: workspaceId, p_tables: [...tables], p_movement_token: token,
+      });
+      if (!result || !result.ids || typeof result.movements_unchanged !== "boolean") {
+        throw new Error("Respuesta de conciliación incompleta.");
+      }
+      return result;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "PGRST202" || code === "42883") return null;
+      throw error;
+    }
   },
 
   async liveIds(workspaceId: number, tables: readonly string[]) {

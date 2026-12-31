@@ -44,6 +44,12 @@ export type PushResult = {
   message?: string;
 };
 
+export type LiveIdSnapshot = {
+  ids: Record<string, number[]>;
+  movement_token: string | null;
+  movements_unchanged: boolean;
+};
+
 export interface SyncTransport {
   /** null indica que el servidor todavía solo ofrece reserve_ids. */
   reserveIdBlocks?(workspaceId: number, counts: Record<string, number>): Promise<Record<string, number[]> | null>;
@@ -54,6 +60,8 @@ export interface SyncTransport {
     tables: readonly string[],
     limit: number,
   ): Promise<PullResponse>;
+  /** null mantiene el protocolo anterior. Una lista omitida nunca equivale a una lista vacía. */
+  liveIdsSince?(workspaceId: number, tables: readonly string[], token: string | null): Promise<LiveIdSnapshot | null>;
   liveIds(workspaceId: number, tables: readonly string[]): Promise<Record<string, number[]>>;
   /** Un fallo del lote entero (sin red, timeout) se lanza; un rechazo de una operación llega en su resultado. */
   pushBatch(ops: PushOp[]): Promise<PushResult[]>;

@@ -163,3 +163,72 @@ it.each(["cycle","missing","empty"])("rolls back a broken %s page and resumes fr
     expect(await db.get("select count(*) n from movements")).toMatchObject({ n: 3 });
   } finally { await db.close(); }
 });
+
+
+it("reuses a verified movement list across restarts without extending its five-minute window", async () => {
+  const db = createTestDriver();
+  const rpc = transport();
+  let clock = NOW;
+  const marker = "a".repeat(64);
+  const sync = (workspaceId=1) => new SyncEngine({db,transport:rpc,now:()=>clock})
+    .syncNow(workspaceId,{forceReconcile:true});
+  const read = jest.fn(async (_ws:number, _tables:readonly string[], token:string|null) => ({
+    ids: (token ? { accounts:[] } : { accounts:[], movements:[] }) as Record<string,number[]>,
+    movements_unchanged: !!token, movement_token: marker,
+  }));
+  rpc.liveIdsSince = read;
+  try {
+    for (const ws of [1,1,2,1]) {
+      expect((await sync(ws)).error).toBeNull();
+      clock += 60_000;
+    }
+    clock = NOW+300_000;
+    expect((await sync()).error).toBeNull();
+    clock = NOW-1;
+    expect((await sync()).error).toBeNull();
+    expect(read.mock.calls.map(c=>c[2])).toEqual([null,marker,null,marker,null,null]);
+    expect(rpc.liveIds).not.toHaveBeenCalled();
+    rpc.liveIdsSince = jest.fn(async()=>null);
+    expect((await sync()).error).toBeNull();
+    expect(rpc.liveIds).toHaveBeenCalledTimes(1);
+    expect(await db.get("select value from meta where key='movement_live_token:1'")).toBeNull();
+  } finally { await db.close(); }
+});
+
+it("does not delete the mirror on inconsistent, missing or invalid movement lists", async () => {
+  const db = createTestDriver();
+  const rpc = transport();
+  const engine = new SyncEngine({db,transport:rpc});
+  const marker = "a".repeat(64);
+  const inspect = () => db.get("select id from movements where id=5");
+  try {
+    await engine.start();
+    await db.run("insert into movements(id,workspace_id,movement_type,status,occurred_at,description,description_lc,updated_at,data) values(5,1,'income','posted','2026','','','2026','{}')");
+    for (const answer of [
+      { movements_unchanged:true, ids:{} },
+      { movements_unchanged:false, ids:{} },
+      { movements_unchanged:true, ids:{ movements:[] } },
+      { movements_unchanged:false, ids:{ movements:[0] } },
+    ]) {
+      rpc.liveIdsSince = jest.fn(async()=>({ ...answer, ids:answer.ids as Record<string,number[]>, movement_token:marker }));
+      expect((await engine.syncNow(1,{forceReconcile:true})).error).toBeTruthy();
+      expect(await inspect()).toMatchObject({id:5});
+      expect(await engine.isHydrated(1)).toBe(false);
+    }
+  } finally { await db.close(); }
+});
+
+it("clears the hint when a protected row survives a full reconciliation", async () => {
+  const db = createTestDriver();
+  const rpc = transport();
+  const engine = new SyncEngine({db,transport:rpc});
+  rpc.liveIdsSince = jest.fn(async()=>({ ids:{ movements:[] }, movements_unchanged:false, movement_token:"a".repeat(64) }));
+  rpc.pushBatch.mockRejectedValue(new Error("Network request failed"));
+  try {
+    await engine.start();
+    await enqueue(db,1);
+    await engine.syncNow(1,{forceReconcile:true});
+    expect(await countOutbox(db)).toBe(1);
+    expect(await db.get("select value from meta where key='movement_live_token:1'")).toBeNull();
+  } finally { await db.close(); }
+});

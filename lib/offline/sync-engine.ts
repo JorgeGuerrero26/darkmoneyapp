@@ -544,16 +544,35 @@ export class SyncEngine {
   private async reconcileDeletions(workspaceId: number, report: SyncReport, force = false): Promise<void> {
     const hydrated = await this.isHydrated(workspaceId);
     const last = await this.db.get<{ value: string }>(`select value from meta where key = ?`, [`live_ids_at:${workspaceId}`]);
-    const due = force || !hydrated || !last || this.now() - Number(last.value) >= LIVE_IDS_EVERY_MS || report.rejected > 0;
-    if (!due) return;
+    const age = this.now() - Number(last?.value);
+    const recent = hydrated && age >= 0 && age < LIVE_IDS_EVERY_MS;
+    if (!force && recent && !report.rejected) return;
 
-    const live = await this.transport.liveIds(workspaceId, DIRECT_MIRRORED_TABLES);
+    // Solo una conciliación completa inicia la ventana. Reanudar muchas veces no la prolonga.
+    const key = `movement_live_token:${workspaceId}`;
+    const previous = recent && !report.rejected && this.transport.liveIdsSince
+      ? (await this.db.get<{ value: string }>("select value from meta where key = ?", [key]))?.value
+      : null;
+    const token = previous && /^[a-f0-9]{64}$/.test(previous) && !(await countOutbox(this.db, workspaceId))
+      ? previous : null;
+    const snapshot = await this.transport.liveIdsSince?.(workspaceId, DIRECT_MIRRORED_TABLES, token);
+    const live = snapshot ? snapshot.ids : await this.transport.liveIds(workspaceId, DIRECT_MIRRORED_TABLES);
+    if (snapshot) {
+      const hasList = Object.prototype.hasOwnProperty.call(live, "movements");
+      if (snapshot.movements_unchanged ? hasList || !token || snapshot.movement_token !== token : !hasList) {
+        throw new Error("No se pudo validar la lista de movimientos.");
+      }
+    }
     const removed: string[] = [];
     await this.db.transaction(async (tx) => {
       for (const table of MIRRORED_TABLES as readonly MirroredTable[]) {
         // Ausente no significa vacío: con servidor Fase 1 no borrar tablas todavía no registradas.
         if (!Object.prototype.hasOwnProperty.call(live, table)) continue;
-        const serverIds = new Set((live[table] ?? []).map(Number));
+        const ids = live[table];
+        if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+          throw new Error("Identificadores de sincronización inválidos.");
+        }
+        const serverIds = new Set(ids);
         const protectedIds = await pendingRowIds(tx, table);
         const stale = (await localIds(tx, table, workspaceId)).filter((id) => !serverIds.has(id) && !protectedIds.has(id));
         if (stale.length > 0) {
@@ -561,7 +580,16 @@ export class SyncEngine {
           removed.push(table);
         }
       }
-      await tx.run(`insert or replace into meta (key, value) values (?, ?)`, [`live_ids_at:${workspaceId}`, String(this.now())]);
+      // Nunca recordar la versión si un pendiente pudo proteger una fila ya borrada.
+      const next = snapshot?.movement_token;
+      if (next && /^[a-f0-9]{64}$/.test(next) && !(await countOutbox(tx, workspaceId))) {
+        await tx.run("insert or replace into meta (key,value) values (?,?)", [key, next]);
+      } else {
+        await tx.run("delete from meta where key = ?", [key]);
+      }
+      if (!snapshot?.movements_unchanged) {
+        await tx.run("insert or replace into meta (key,value) values (?,?)", [`live_ids_at:${workspaceId}`, String(this.now())]);
+      }
       await tx.run(`insert or replace into meta (key, value) values (?, '1')`, [`hydrated:${workspaceId}`]);
     });
     report.hydrated = true;
