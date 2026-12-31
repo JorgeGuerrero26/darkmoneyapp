@@ -10,7 +10,7 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
       if (${accountsOnly === true}) {
         check(path === "pull_changes" && body.tables?.length === 1 && body.tables[0] === "accounts",403);
       }
-      return ["reserve_ids","push_batch"].includes(path) ? write(ctx,path,body) : read(ctx,path,body);
+      return ["reserve_ids","reserve_id_blocks","push_batch"].includes(path) ? write(ctx,path,body) : read(ctx,path,body);
     }, ${accountsOnly === true});
   `, verify);
   try { await migrate(env.db, legacyFixture); }
@@ -33,6 +33,7 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
       pullChanges: (ws, cursors, tables, limit) => call("pull_changes", { ws, cursors, tables, limit }),
       pullSubscriptionOccurrences: (ws, cursor, limit) => call("pull_subscription_occurrences", { ws, cursor, limit }),
       liveIds: (ws, tables) => call("sync_live_ids", { ws, tables }),
+      reserveIdBlocks: (ws, counts) => call("reserve_id_blocks", { ws, counts }),
       reserveIds: (ws, table, count) => call("reserve_ids", { ws, table, count }),
       pushBatch: ops => call("push_batch", { ws: ops[0]?.workspace_id, ops }),
     };

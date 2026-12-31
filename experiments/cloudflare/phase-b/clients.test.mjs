@@ -54,7 +54,7 @@ test("mobile and web selectors use a read-only Worker with the Supabase client i
       }));
     }
   }
-  for (const path of ["reserve_ids","push_batch","put_file","summary","pull_subscription_occurrences"]) {
+  for (const path of ["reserve_ids","reserve_id_blocks","push_batch","put_file","summary","pull_subscription_occurrences"]) {
     const r = await d.login(session).send(path,{ws:1});
     assert.equal(r.status,403);
     await r.text();

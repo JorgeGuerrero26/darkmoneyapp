@@ -10,14 +10,31 @@ const review = {
 };
 const canWrite = "EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member'))";
 
-async function reserve({ sql, uid, ws }, { table, count }) {
+function reservation({ sql, uid, ws }, table, count) {
   check(writableTables.includes(table) && id(count) && count <= 500);
-  const result = await sql(`INSERT INTO sequences(name,last_id)
+  return sql(`INSERT INTO sequences(name,last_id)
     SELECT ?,COALESCE((SELECT seq FROM sqlite_sequence WHERE name=?),0)+? WHERE ${canWrite}
     ON CONFLICT(name) DO UPDATE SET last_id=max(last_id+?,excluded.last_id) RETURNING last_id`,
-    table, table, count, ws, uid, count).first();
+    table, table, count, ws, uid, count);
+}
+
+function reservedIds(result, count) {
   check(result && id(result.last_id), 403);
   return Array.from({ length: count }, (_, i) => result.last_id - count + i + 1);
+}
+
+async function reserveBlocks(ctx, counts) {
+  check(object(counts));
+  const entries = Object.entries(counts);
+  check(entries.length > 0 && entries.length <= 14);
+  // Validar todo antes de escribir. D1 ejecuta el lote en una transacción.
+  const statements = entries.map(([table, count]) => {
+    check(id(count) && count <= 200);
+    return reservation(ctx, table, count);
+  });
+  const results = await ctx.db.batch(statements);
+  return Object.fromEntries(entries.map(([table, count], i) =>
+    [table, reservedIds(results[i].results[0], count)]));
 }
 
 function field(table, key, raw) {
@@ -234,7 +251,10 @@ async function commit(ctx, ops, attempt = 0) {
 
 export async function write(ctx, path, body) {
   await member(ctx, true);
-  if (path === "reserve_ids") return reserve(ctx, body);
+  if (path === "reserve_id_blocks") return reserveBlocks(ctx, body.counts);
+  if (path === "reserve_ids") {
+    return reservedIds(await reservation(ctx, body.table, body.count).first(), body.count);
+  }
   const { ops } = body;
   check(path === "push_batch" && Array.isArray(ops) && ops.length > 0 && ops.length <= 100);
   check(ops.every(op => object(op) && op.workspace_id === ctx.ws && uuid(op.op_id)
