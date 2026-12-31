@@ -11,7 +11,11 @@ import { httpTransport, pgListener } from "./http-control.mjs";
 // The future timestamp keeps the moving two-minute floor out of comparisons.
 const at = "2040-02-29T12:00:00.123456Z";
 const later = "2040-02-29T12:00:00.123457Z";
-const count = 600;
+// Opt-in high-volume run. Hydrate in the same 1,000-row pages as SyncEngine,
+// then time the same 50-row requests as the smaller control.
+const large = process.env.DARKMONEY_LAB_LARGE_HISTORY === "1";
+const count = large ? 10000 : 600;
+const pageSize = large ? 1000 : 50;
 const live = Array.from({ length: count }, (_, i) => i + 1);
 const columns = "(subscription_id,due_date,expected_amount,status,paid_at,created_at,updated_at)";
 const amount = "CASE WHEN i=1 THEN '999999999999.99' ELSE '0.01' END";
@@ -54,8 +58,8 @@ test("paired HTTP subscription history, tied cursors, payments, removals and per
   const pgMetrics = [];
   const a = httpTransport(pgOrigin, token, pgMetrics);
   const b = httpTransport(d.origin, token, d.metrics);
-  async function pair(cursor, reverse = false) {
-    const pull = client => client.pullSubscriptionOccurrences(1, cursor, 50);
+  async function pair(cursor, reverse = false, limit = 50) {
+    const pull = client => client.pullSubscriptionOccurrences(1, cursor, limit);
     const first = await pull(reverse ? b : a);
     const second = await pull(reverse ? a : b);
     assert.deepEqual(comparable(first), comparable(second));
@@ -64,16 +68,23 @@ test("paired HTTP subscription history, tied cursors, payments, removals and per
   let cursor = {};
   const ids = [];
   do {
-    const page = await pair(cursor);
+    const page = await pair(cursor, false, pageSize);
     assert.deepEqual(page.live_ids, live);
     assert.ok(page.rows.every(r => r.workspace_id === 1 && r.status === "paid"));
     ids.push(...page.rows.map(r => r.id));
     assert.ok(ids.length <= count);
-    assert.equal(page.rows.length, 50);
+    assert.equal(page.rows.length, pageSize);
     assert.equal(page.has_more, ids.length < count);
     cursor = page.next;
   } while (ids.length < count);
   assert.deepEqual(ids, live);
+  const idBytes = Buffer.byteLength(JSON.stringify(live));
+  for (const [backend, metrics] of [["PG", pgMetrics], ["D1", d.metrics]]) {
+    assert.equal(metrics.length, count / pageSize);
+    t.diagnostic(JSON.stringify({ scenario: "hydrate", backend, count, pageSize,
+      requests: metrics.length, idBytesPerPage: idBytes,
+      received: metrics.reduce((sum, m) => sum + m.received, 0) }));
+  }
   for (const [scenario, anchor] of [["page", {}], ["unchanged", cursor]]) {
     d.metrics.length = pgMetrics.length = 0;
     for (let i = 0; i < 100; i++) {
@@ -95,7 +106,7 @@ test("paired HTTP subscription history, tied cursors, payments, removals and per
         assert.ok(totals.read < 2 * count * metrics.length, "avoid scanning the history twice");
         assert.equal(totals.written, 0);
       }
-      t.diagnostic(JSON.stringify({ scenario, backend, n: times.length, ...totals,
+      t.diagnostic(JSON.stringify({ scenario, backend, count, n: times.length, ...totals,
         median: ((times[49]+times[50])/2).toFixed(3), p95: times[94].toFixed(3) }));
     }
   }

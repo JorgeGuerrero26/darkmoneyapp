@@ -26,9 +26,24 @@ La primera ejecución puede descargar las imágenes `postgres:16-alpine`, `supab
 npm run test:b --prefix experiments/cloudflare
 # Para medir de nuevo solo la variante HTTP con los demás procesos de prueba detenidos
 node --test --test-name-pattern="paired HTTP" experiments/cloudflare/phase-b/performance.test.mjs
+# Confirmación con reserva agrupada e historial poblado, en serie
+node --test --test-concurrency=1 --test-name-pattern="grouped reservations|paired HTTP subscription" experiments/cloudflare/phase-b/performance.test.mjs experiments/cloudflare/phase-b/subscriptions.test.mjs
 ```
 
-Las dos pruebas HTTP separan el tiempo de confirmación por envío, descarga de cambios, historial de suscripciones y tiempo fuera del transporte. Verifican las tres llamadas en orden para este conjunto de datos. El diagnóstico da la mediana y el p95 en milisegundos por etapa, además de las medias en `confirmMeanMs`. Para estimar la contribución de cada etapa a la diferencia entre motores se restan las medias. Los percentiles de cada etapa pueden corresponder a vueltas distintas.
+En la medición del 31 de diciembre se ejecutó el último comando con la referencia local `b35e37e0` y con `833245ed`. El campo `dbCalls` cuenta llamadas del Worker a D1 y `queries` cuenta sentencias. La prueba de historial comprueba 600 pagos ficticios con la misma hora y un pago de otro espacio. Valida paginación, cambios, bajas, revocación y decimales exactos contra PostgreSQL. La referencia registra el consumo inicial y la versión optimizada comprueba que se haga una sola llamada por página.
+
+Las dos pruebas HTTP de performance.test.mjs separan el tiempo de confirmación por envío, descarga de cambios, historial de suscripciones y tiempo fuera del transporte. Verifican las tres llamadas en orden para este conjunto de datos. El diagnóstico da la mediana y el p95 en milisegundos por etapa, además de las medias en `confirmMeanMs`. Para estimar la contribución de cada etapa a la diferencia entre motores se restan las medias. Los percentiles de cada etapa pueden corresponder a vueltas distintas.
+
+Para repetir con 10.000 pagos ficticios se puede usar PowerShell desde la raíz. El primer recorrido pasa de 12 páginas de 50 pagos a 10 páginas de 1.000 como en el móvil. Las dos series de tiempos mantienen 100 repeticiones y límite de 50. Se registra el tamaño de la lista de identificadores y los bytes de las respuestas HTTP en ambos motores.
+
+```powershell
+$env:DARKMONEY_LAB_LARGE_HISTORY = "1"
+try {
+  node --test experiments/cloudflare/phase-b/subscriptions.test.mjs
+} finally {
+  Remove-Item Env:DARKMONEY_LAB_LARGE_HISTORY
+}
+```
 
 El comando B ejecuta los archivos en serie. Informa de fallos de integridad y de las latencias observadas. Que terminen las pruebas funcionales no implica que se cumpla la mejora del 30 %. Para comprobar el criterio ver el [informe B](../../docs/cloudflare/fase-b.md), la [medición](../../docs/cloudflare/medicion-b.md) y el [ensayo de retorno](../../docs/cloudflare/retorno-b.md).
 
