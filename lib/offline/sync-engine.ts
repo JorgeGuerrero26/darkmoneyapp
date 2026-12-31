@@ -460,6 +460,8 @@ export class SyncEngine {
       const more: typeof pending = [];
 
       await this.db.transaction(async (tx) => {
+        const cursorValues: (string | number | null)[] = [];
+        const ready: string[] = [];
         for (const table of pending) {
           const part = response.tables[table];
           if (!part) {
@@ -481,11 +483,17 @@ export class SyncEngine {
             }
           }
           report.pulledRows += part.rows.length;
-          await tx.run(
-            `insert or replace into sync_cursors (workspace_id, table_name, since, after_id) values (?, ?, ?, ?)`,
-            [workspaceId, table, part.next.since, Number(part.next.after_id ?? 0)],
-          );
-          if (!part.has_more) await tx.run("insert or ignore into meta (key,value) values (?, '1')", [`hydrated_table:${workspaceId}:${table}`]);
+          cursorValues.push(workspaceId, table, part.next.since, Number(part.next.after_id ?? 0));
+          if (!part.has_more) ready.push(`hydrated_table:${workspaceId}:${table}`);
+        }
+        // Hasta 13 tablas. Dos llamadas al puente nativo dentro de la misma transacción que los datos.
+        if (cursorValues.length) {
+          const params = Array(cursorValues.length / 4).fill("(?,?,?,?)").join(",");
+          await tx.run(`insert or replace into sync_cursors (workspace_id, table_name, since, after_id) values ${params}`, cursorValues);
+        }
+        if (ready.length) {
+          const params = ready.map(() => "(?, '1')").join(",");
+          await tx.run(`insert or ignore into meta (key,value) values ${params}`, ready);
         }
       });
 

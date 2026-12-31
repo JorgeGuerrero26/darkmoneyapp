@@ -1,4 +1,5 @@
 import { SyncEngine } from "../sync-engine";
+import { DIRECT_MIRRORED_TABLES } from "../schema";
 import { countOutbox, enqueueOp, listSendable } from "../outbox";
 import { createTestDriver } from "./helpers/node-sqlite-driver";
 import type { PullResponse, PushResult, SyncTransport } from "../sync-types";
@@ -230,5 +231,33 @@ it("clears the hint when a protected row survives a full reconciliation", async 
     await engine.syncNow(1,{forceReconcile:true});
     expect(await countOutbox(db)).toBe(1);
     expect(await db.get("select value from meta where key='movement_live_token:1'")).toBeNull();
+  } finally { await db.close(); }
+});
+
+it("commits the whole page and its cursors together, including a retry after a late SQL failure", async () => {
+  const db = createTestDriver();
+  const rpc = transport();
+  const engine = new SyncEngine({ db, transport: rpc });
+  const stamp = new Date(NOW).toISOString();
+  rpc.pullChanges.mockImplementation(async (ws, _cursors, tables) => ({
+    server_time: stamp,
+    tables: Object.fromEntries(tables.map(table => [table, {
+      rows: table === "accounts" ? [{ id:1, workspace_id:ws, updated_at:stamp, name:"fixture" }] : [],
+      has_more:false, next:{ since:stamp, after_id:1 },
+    }])),
+  }));
+  try {
+    await engine.start();
+    await db.exec("create trigger test_abort before insert on sync_cursors when new.table_name='categories' begin select raise(abort,'fixture'); end");
+    expect((await engine.syncNow(1)).error).toContain("fixture");
+    expect(await db.get("select count(*) n from accounts")).toMatchObject({n:0});
+    expect(await db.get("select count(*) n from sync_cursors")).toMatchObject({n:0});
+    expect(await engine.isTableHydrated(1,"accounts")).toBe(false);
+    await db.exec("drop trigger test_abort");
+    expect((await engine.syncNow(1)).error).toBeNull();
+    const names = DIRECT_MIRRORED_TABLES;
+    const cursors = await db.all<{table_name:string}>("select table_name from sync_cursors where workspace_id=1");
+    expect(cursors.map(c=>c.table_name).sort()).toEqual([...names].sort());
+    for (const name of names) expect(await engine.isTableHydrated(1,name)).toBe(true);
   } finally { await db.close(); }
 });
