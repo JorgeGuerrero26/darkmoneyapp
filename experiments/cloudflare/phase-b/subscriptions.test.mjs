@@ -90,7 +90,9 @@ test("paired HTTP subscription history, tied cursors, payments, removals and per
         totals[key] = metrics.reduce((sum,m) => sum + m[key], 0);
       }
       if (backend === "D1") {
-        assert.ok(totals.dbCalls >= metrics.length);
+        assert.equal(totals.dbCalls, metrics.length);
+        assert.equal(totals.queries, 2 * metrics.length);
+        assert.ok(totals.read < 2 * count * metrics.length, "avoid scanning the history twice");
         assert.equal(totals.written, 0);
       }
       t.diagnostic(JSON.stringify({ scenario, backend, n: times.length, ...totals,
@@ -104,10 +106,24 @@ test("paired HTTP subscription history, tied cursors, payments, removals and per
     await pg.admin.exec(change);
     await d.db.prepare(change).run();
   }
+  const boundary = await pair({ since: at, after_id: count - 2 });
+  assert.deepEqual(boundary.rows.map(r => r.id), [count - 1, count, 2]);
   const changed = await pair(cursor);
   assert.deepEqual(changed.rows.map(r => [r.id,r.expected_amount]), [[2,"9.87"]]);
   assert.deepEqual(changed.live_ids, live.slice(1));
   await assert.rejects(b.pullSubscriptionOccurrences(2, {}, 50), /403/);
+  await assert.rejects(b.pullSubscriptionOccurrences(1, { after_id: -1 }, 50), /400/);
+  await assert.rejects(b.pullSubscriptionOccurrences(1, cursor, 1001), /400/);
+  // Test both subscriptions with no children and an entirely empty workspace.
+  for (const change of ["DELETE FROM subscription_occurrences WHERE subscription_id IN (1,2)",
+    "DELETE FROM subscriptions WHERE workspace_id=1"]) {
+    await pg.admin.exec(change);
+    await d.db.prepare(change).run();
+    const empty = await pair(changed.next);
+    assert.deepEqual(empty.rows, []);
+    assert.deepEqual(empty.live_ids, []);
+    assert.equal(empty.has_more, false);
+  }
   await d.db.prepare("DELETE FROM workspace_members WHERE user_id=?").bind(uid).run();
   await assert.rejects(b.pullSubscriptionOccurrences(1, cursor, 50), /403/);
 });
