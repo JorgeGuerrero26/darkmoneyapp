@@ -26,7 +26,7 @@ async function setup(t,historyVersions=false,historyDeltas=false,idRanges=false,
   t.after(d.close);
   await d.addMember(1,userId);
   await d.db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'private')").run();
-  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true,historyVersions,historyDeltas,idRanges});
+  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true,historyVersions,historyDeltas,idRanges,compactConfirm:combinedPages});
   const db = createTestDriver();
   t.after(() => db.close());
   const save = key => createMovementLocal(db,{workspaceId:1,userId,fields:{...fields,client_dedupe_key:key}});
@@ -390,6 +390,7 @@ test("combined pages match the normal read, including personal goals and receipt
   await assert.rejects(confirm(op,{...cursors,accounts:{since:"bad"}}),/400/);
   const reply=await confirm();
   assert.equal(d.metrics.at(-1).queries,11);
+  assert.equal(d.metrics.at(-1).echo,true);
   assert.equal(d.metrics.at(-1).dbCalls,1);
   assert.equal(reply.changes.history_unchanged,true);
   assert.deepEqual(reply.changes.tables.movements.rows,[reply.results[0].row]);

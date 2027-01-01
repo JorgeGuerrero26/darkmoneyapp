@@ -27,7 +27,7 @@ function stats(values) {
 async function client(t,backend,origin,auth) {
   const metrics=[],db=createTestDriver();
   t.after(()=>db.close());
-  const transport=httpTransport(origin,auth,metrics,{historyDeltas:true,idRanges:true,attached:true});
+  const transport=httpTransport(origin,auth,metrics,{historyDeltas:true,idRanges:true,attached:true,compactConfirm:backend!=="D1"});
   delete transport.reserveIdBlocks;
   const engine=new SyncEngine({db,transport});
   for(let n=0;n<2;n++) assert.equal((await engine.syncNow(1)).error,null);
@@ -57,6 +57,8 @@ async function sample(c,input,scenario,i) {
   http.push(cycle.reduce((n,r)=>n+r.elapsedMs,0));
   const changed=scenario!=="mixed" || i===50;
   assert.deepEqual(cycle.map(m=>m.path),["push_and_pull"]);
+  assert.equal(!!cycle[0].compact,backend!=="D1");
+  assert.equal(!!cycle[0].echo,backend!=="D1");
   if(backend!=="PG") {
     assert.equal(cycle[0].queries,backend==="combined"?11:21);
     assert.ok(cycle.every(m=>m.dbCalls===1 && m.read<1000));
@@ -109,15 +111,20 @@ test("compare 100 confirmations per flow with two independent D1 ledgers and Pos
       for(let j=0;j<clients.length;j++) await sample(clients[(i+j)%clients.length],input,scenario,i);
     }
     balance-=count*123;
+    const costs={};
     for(const {backend,db,metrics,save,confirm,http} of clients) {
       const [account]=await computeAccountBalances(db,1);
       assert.equal(account.currentBalance,balance/100);
       const totals={};
       for(const key of ["sent","received",...(backend==="PG"?[]:["queries","read","written","dbCalls"])])
         totals[key]=metrics.reduce((sum,row)=>sum+row[key],0);
-      t.diagnostic(JSON.stringify({scenario,backend,count,save:stats(save),confirm:stats(confirm),http:stats(http),requests:metrics.length,...totals}));
+      costs[backend]=totals;
+      t.diagnostic(JSON.stringify({scenario,backend,count,save:stats(save),confirm:stats(confirm),http:stats(http),requests:metrics.length,echo:metrics.filter(m=>m.echo).length,...totals}));
       metrics.length=0;
     }
+    assert.equal(costs.combined.written,costs.D1.written);
+    assert.ok(costs.combined.read<costs.D1.read);
+    assert.ok(costs.combined.received<0.65*costs.D1.received);
   }
   await compareLedgers(pg,workers[0],clients,size+3*count,history-1);
   await compareLedgers(pg,workers[1],[],size+3*count,history-1);

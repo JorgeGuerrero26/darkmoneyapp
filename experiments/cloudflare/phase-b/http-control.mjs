@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { decodeLiveIds, encodeLiveIds } from "../id-ranges.mjs";
+import { packConfirmation, unpackConfirmation } from "../confirmation.mjs";
 
 // Installed only on demand in a disposable PGlite fixture.
 export async function configureReconciliation(pg) {
@@ -66,7 +67,8 @@ export async function pgListener(t,tx,authorization) {
       const body = JSON.parse(Buffer.concat(chunks).toString());
       if (body.ws !== 1) return res.writeHead(403).end();
       const result = await methods.get(req.url)(body);
-      res.end(JSON.stringify(encodeLiveIds(req.url.slice(1),body,result)));
+      const response=encodeLiveIds(req.url.slice(1),body,result);
+      res.end(JSON.stringify(req.url==="/push_and_pull" ? packConfirmation(body,response) : response));
     } catch (error) {
       res.writeHead(error?.code === "42501" ? 403 : 400).end();
     }
@@ -77,7 +79,7 @@ export async function pgListener(t,tx,authorization) {
   return "http://127.0.0.1:" + listener.address().port;
 }
 
-export function httpTransport(origin,authorization,metrics,{ includeHistory, attached, historyDeltas = false, historyVersions = historyDeltas, idRanges = false } = {}) {
+export function httpTransport(origin,authorization,metrics,{ includeHistory, attached, historyDeltas = false, historyVersions = historyDeltas, idRanges = false, compactConfirm = false } = {}) {
   const url = new URL(origin);
   if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw Error("local only");
   async function call(path,args) {
@@ -85,12 +87,14 @@ export function httpTransport(origin,authorization,metrics,{ includeHistory, att
     if (idRanges && ["pull_changes","pull_subscription_occurrences","sync_live_ids","push_and_pull"].includes(path)) {
       args = {...args,id_ranges:true};
     }
+    if (compactConfirm && path==="push_and_pull") args = {...args,compact_confirmation:true};
     const body = JSON.stringify(args);
     const r = await fetch(origin + "/" + path,{ method:"POST", redirect:"error",
       headers:{ "content-type":"application/json",authorization },body });
     const text = await r.text();
     if (!r.ok) throw Error("local status " + r.status);
-    const value = JSON.parse(text);
+    const raw = JSON.parse(text);
+    const value = path==="push_and_pull" ? unpackConfirmation(args,raw) : raw;
     const delta = path === "push_and_pull" ? value.changes : value;
     const wire = path==="sync_live_ids" ? value.movements : (path==="pull_subscription_occurrences" ? value : delta?.subscription_history)?.live_ids;
     const ranges = wire?.runs?.length;
@@ -99,6 +103,7 @@ export function httpTransport(origin,authorization,metrics,{ includeHistory, att
     metrics.push({ ...JSON.parse(r.headers.get("x-local-counts") ?? "{}"),
       historyChanged:delta?.history_delta?.rows?.length,historyDeleted:delta?.history_delta?.deleted?.length,
       historyUnchanged:delta?.history_unchanged,historyIds:delta?.subscription_history?.live_ids?.length,
+      ...(raw.changes?.compact ? {compact:true,echo:raw.changes.compact.echo} : {}),
       path,elapsedMs,ranges,sent:Buffer.byteLength(body),received:Buffer.byteLength(text) });
     return value;
   }
