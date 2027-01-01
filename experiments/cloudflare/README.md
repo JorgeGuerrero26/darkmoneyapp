@@ -65,6 +65,16 @@ node --test --test-name-pattern="100 versioned|100 partial" experiments/cloudfla
 node --test --test-concurrency=1 experiments/cloudflare/history-versions.test.mjs experiments/cloudflare/phase-b/payment-deltas.test.mjs experiments/cloudflare/phase-b/attached.test.mjs
 ```
 
+Para medir la [conciliación de los cinco minutos](../../docs/cloudflare/conciliacion-periodica.md) desde la raíz, ejecutar las series de una en una. El ensayo utiliza 100.000 movimientos y 10.000 pagos sintéticos. Las políticas de `phase-b/reconcile-policies.sql` requieren el esquema de pruebas de PGlite o su equivalente mínimo en PostgreSQL 16. Mantenerlas fuera de las migraciones de Supabase. El formato por intervalos requiere la opción experimental `idRanges` en el transporte HTTP local.
+
+```sh
+node --test --test-concurrency=1 experiments/cloudflare/id-ranges.test.mjs experiments/cloudflare/phase-b/reconciliation.test.mjs experiments/cloudflare/phase-b/attached.test.mjs
+# Con Docker local y la imagen postgres:16-alpine ya disponible
+node --test experiments/cloudflare/scale/reconciliation-postgres.test.mjs
+node --test experiments/cloudflare/scale/periodic-reconciliation.test.mjs
+node --test --test-name-pattern="100 partial|100 compact" experiments/cloudflare/scale/worker-ledger.test.mjs
+```
+
 Para repetir la lectura de historial independiente con 10.000 pagos ficticios se puede usar PowerShell desde la raíz. El primer recorrido pasa de 12 páginas de 50 pagos a 10 páginas de 1.000 como en el móvil. Las dos series de tiempos mantienen 100 repeticiones y límite de 50. Se registra el tamaño de la lista de identificadores y los bytes de las respuestas HTTP en ambos motores.
 
 ```powershell

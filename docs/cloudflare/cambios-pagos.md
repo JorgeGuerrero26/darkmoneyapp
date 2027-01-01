@@ -4,6 +4,8 @@
 
 **Mantener PostgreSQL como único escritor.** Tras editar o borrar un pago, el cliente recibió más de un 96 % menos de bytes con cualquiera de los dos motores. El p95 de confirmación de movimientos fue de 12,979 ms con PostgreSQL y 13,039 ms con D1. D1 no alcanzó el objetivo de reducirlo un 30 % frente a PostgreSQL sin empeorar el guardado local ni los errores. Probar el protocolo parcial de PostgreSQL en dispositivos con datos sintéticos antes de decidir una adopción.
 
+El [ensayo posterior de conciliación](conciliacion-periodica.md) mide por separado el vencimiento de los cinco minutos con 100.000 movimientos y 10.000 pagos. Conserva la caducidad y el control de permisos.
+
 ## Contrato de la prueba
 
 - [D1](../../experiments/cloudflare/schema.mjs) y el [control PostgreSQL](../../experiments/cloudflare/phase-b/payment-deltas.sql) conservan por miembro y espacio las 16 modificaciones de pagos más recientes. Cada entrada contiene la marca anterior y el ID, sin duplicar importes, notas o fechas. Elegimos 16 para limitar el tamaño y el trabajo por respuesta. No es un límite de Cloudflare. El SQL de PostgreSQL está en el laboratorio y solo se carga en PGlite. No se añadió ninguna migración de Supabase.
