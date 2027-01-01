@@ -3,6 +3,7 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { decodeLiveIds, encodeLiveIds } from "../id-ranges.mjs";
 
 // Install the same PostgreSQL control in the small and large paired tests.
 export async function configureHistory(pg,userId,tx,versioned,deltas=false) {
@@ -60,7 +61,7 @@ export async function pgListener(t,tx,authorization) {
       const body = JSON.parse(Buffer.concat(chunks).toString());
       if (body.ws !== 1) return res.writeHead(403).end();
       const result = await methods.get(req.url)(body);
-      res.end(JSON.stringify(result));
+      res.end(JSON.stringify(encodeLiveIds(req.url.slice(1),body,result)));
     } catch (error) {
       res.writeHead(error?.code === "42501" ? 403 : 400).end();
     }
@@ -71,23 +72,29 @@ export async function pgListener(t,tx,authorization) {
   return "http://127.0.0.1:" + listener.address().port;
 }
 
-export function httpTransport(origin,authorization,metrics,{ includeHistory, attached, historyDeltas = false, historyVersions = historyDeltas } = {}) {
+export function httpTransport(origin,authorization,metrics,{ includeHistory, attached, historyDeltas = false, historyVersions = historyDeltas, idRanges = false } = {}) {
   const url = new URL(origin);
   if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw Error("local only");
   async function call(path,args) {
     const start = performance.now();
+    if (idRanges && ["pull_changes","pull_subscription_occurrences","sync_live_ids","push_and_pull"].includes(path)) {
+      args = {...args,id_ranges:true};
+    }
     const body = JSON.stringify(args);
     const r = await fetch(origin + "/" + path,{ method:"POST", redirect:"error",
       headers:{ "content-type":"application/json",authorization },body });
     const text = await r.text();
     if (!r.ok) throw Error("local status " + r.status);
     const value = JSON.parse(text);
-    const elapsedMs = performance.now() - start;
     const delta = path === "push_and_pull" ? value.changes : value;
+    const wire = path==="sync_live_ids" ? value.movements : (path==="pull_subscription_occurrences" ? value : delta?.subscription_history)?.live_ids;
+    const ranges = wire?.runs?.length;
+    decodeLiveIds(path,args,value);
+    const elapsedMs = performance.now() - start;
     metrics.push({ ...JSON.parse(r.headers.get("x-local-counts") ?? "{}"),
       historyChanged:delta?.history_delta?.rows?.length,historyDeleted:delta?.history_delta?.deleted?.length,
       historyUnchanged:delta?.history_unchanged,historyIds:delta?.subscription_history?.live_ids?.length,
-      path,elapsedMs,sent:Buffer.byteLength(body),received:Buffer.byteLength(text) });
+      path,elapsedMs,ranges,sent:Buffer.byteLength(body),received:Buffer.byteLength(text) });
     return value;
   }
   return {
