@@ -120,22 +120,22 @@ export type EnqueueInput = {
 export async function enqueueOp(db: SqlExecutor, input: EnqueueInput): Promise<void> {
   const now = input.now ?? new Date().toISOString();
   const fields = input.fields ?? {};
-  const prevRow = await db.get<OutboxDbRow>(
-    `select * from outbox where table_name = ? and row_id = ? and status = 'pending' order by seq desc limit 1`,
-    [input.table, input.rowId],
-  );
-  const prev = prevRow ? toOp(prevRow) : null;
-  const sendingExists = Boolean(
-    await db.get(`select 1 as x from outbox where table_name = ? and row_id = ? and status = 'sending' limit 1`, [
-      input.table,
-      input.rowId,
-    ]),
-  );
+  // Ni las altas ni los grupos se fusionan. Evitar dos lecturas del puente nativo por operación.
+  if (input.kind === "insert" || input.group) return insertOp(db, { ...input, fields, now });
 
-  // Una operación de grupo no se fusiona con nada, ni nada se fusiona con ella: fusionarla rompería la atomicidad.
-  if (prev && !sendingExists && !input.group && prev.groupId == null) {
+  // Solo importa la última pendiente del mismo espacio. Si hay una en vuelo, la siguiente
+  // debe quedar separada para corregir su base al confirmar el envío.
+  type Candidate = Pick<OutboxDbRow, "seq" | "status" | "kind" | "group_id" | "fields" | "base_updated_at">;
+  const prev = await db.get<Candidate>(
+    `select seq, status, kind, group_id, fields, base_updated_at from outbox
+     where table_name = ? and row_id = ? and workspace_id = ?
+     order by (status = 'sending') desc, seq desc limit 1`,
+    [input.table, input.rowId, input.workspaceId],
+  );
+  // No saltar el último grupo para fusionar con una operación anterior.
+  if (prev?.status === "pending" && prev.group_id == null) {
     if (input.kind === "update" && (prev.kind === "insert" || prev.kind === "update")) {
-      await db.run(`update outbox set fields = ? where seq = ?`, [JSON.stringify({ ...prev.fields, ...fields }), prev.seq]);
+      await db.run(`update outbox set fields = ? where seq = ?`, [JSON.stringify({ ...JSON.parse(prev.fields), ...fields }), prev.seq]);
       return;
     }
     if (input.kind === "delete" && prev.kind === "insert" && !input.preserveInsertForDelete) {
@@ -144,7 +144,7 @@ export async function enqueueOp(db: SqlExecutor, input: EnqueueInput): Promise<v
     }
     if (input.kind === "delete" && prev.kind === "update") {
       await db.run(`delete from outbox where seq = ?`, [prev.seq]);
-      await insertOp(db, { ...input, fields: {}, baseUpdatedAt: prev.baseUpdatedAt, now });
+      await insertOp(db, { ...input, fields: {}, baseUpdatedAt: prev.base_updated_at, now });
       return;
     }
   }

@@ -53,6 +53,38 @@ describe("cola: fusión de operaciones de una misma fila", () => {
     expect(list[0].baseUpdatedAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
+  it("no lee la cola para insertar ni para añadir operaciones de grupo", async () => {
+    await db.transaction(async tx => {
+      const get = jest.fn();
+      const executor = { ...tx, get };
+      const base = { table: "movements", workspaceId: 1, rowId: 10 };
+      await enqueueOp(executor, { ...base, kind: "insert" });
+      const group = newGroup(2);
+      await enqueueOp(executor, { ...base, kind: "update", group });
+      await enqueueOp(executor, { ...base, rowId: 11, kind: "delete", group });
+      expect(get).not.toHaveBeenCalled();
+    });
+    expect(await ops()).toHaveLength(3);
+  });
+
+  it("las operaciones en vuelo separan incluso dos ediciones pendientes", async () => {
+    await enqueue("insert", 10);
+    const [first] = await ops();
+    await markSending(db, [first.opId]);
+    await enqueue("update", 10, { source_amount: 1.23 });
+    await enqueue("update", 10, { source_amount: 1.24 });
+    expect((await ops()).map(op => op.fields.source_amount)).toEqual([1.23, 1.24]);
+  });
+
+  it("una edición nunca se fusiona con una fila del mismo id de otro espacio", async () => {
+    await enqueue("insert", 10, { description: "original" });
+    await db.transaction(tx => enqueueOp(tx, {
+      table: "movements", kind: "update", workspaceId: 2, rowId: 10, fields: { description: "otro" },
+    }));
+    expect((await ops())[0].fields).toEqual({ description: "original" });
+    expect((await listSendable(db, 2, 10, "9999-01-01"))[0].fields).toEqual({ description: "otro" });
+  });
+
   it("filas distintas no se fusionan", async () => {
     await enqueue("update", 10, { description: "a" }, "2026-01-01T00:00:00.000Z");
     await enqueue("update", 11, { description: "b" }, "2026-01-01T00:00:00.000Z");
