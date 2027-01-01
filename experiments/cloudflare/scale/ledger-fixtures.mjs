@@ -4,6 +4,15 @@ import { decimal, utc } from "../values.mjs";
 
 export async function seedBoth(pg,d,size,history) {
   await seed(pg,size);
+  await pg.admin.exec(`INSERT INTO subscriptions(workspace_id) SELECT 1 FROM generate_series(1,100);
+    INSERT INTO subscriptions(workspace_id) VALUES(2);
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
+      SELECT 1+(i-1)%100,date '2024-01-01'+i,19.29 FROM generate_series(1,${history}) i;
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(101,'2024-01-01',999.99);`);
+  await seedWorker(d,size,history);
+}
+
+export async function seedWorker(d,size,history) {
   // Same three-way income/expense mix, every seventh row pending, and a foreign workspace.
   await d.db.prepare(`INSERT INTO accounts(workspace_id,name,opening_balance)
     VALUES(1,'synthetic','500.00'),(2,'isolated','0.00')`).run();
@@ -20,11 +29,6 @@ export async function seedBoth(pg,d,size,history) {
   }
   await d.db.prepare(`INSERT INTO movements(workspace_id,movement_type,occurred_at,source_account_id,source_amount)
     VALUES(2,'expense',?,2,'999.99')`).bind(stamp).run();
-  await pg.admin.exec(`INSERT INTO subscriptions(workspace_id) SELECT 1 FROM generate_series(1,100);
-    INSERT INTO subscriptions(workspace_id) VALUES(2);
-    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
-      SELECT 1+(i-1)%100,date '2024-01-01'+i,19.29 FROM generate_series(1,${history}) i;
-    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(101,'2024-01-01',999.99);`);
   await d.db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<101)
     INSERT INTO subscriptions(workspace_id,name,amount,frequency,next_due_date)
       SELECT CASE WHEN i=101 THEN 2 ELSE 1 END,'fixture-'||i,'19.29','monthly','2024-01-01' FROM seq`).run();
