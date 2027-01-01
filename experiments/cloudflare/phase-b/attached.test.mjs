@@ -113,20 +113,52 @@ test("the combined endpoint rejects invalid cursors, non-inserts, foreign scopes
 
 test("a mismatched receipt leaves the local movement pending until a verified replay", async t => {
   const { db, tx, save, check } = await setup(t);
-  let now = Date.now(), corrupt = true;
+  let now = Date.now(), corrupt;
   const engine = new SyncEngine({db,now:()=>now,transport:{...tx,async pushMovementAndPull(...args) {
     const reply = await tx.pushMovementAndPull(...args);
-    if (corrupt) reply.results[0].row.workspace_id = 2;
+    if (corrupt) corrupt(reply.results[0]);
     return reply;
   }}});
   assert.equal((await engine.syncNow(1)).error,null);
   await save("replay");
-  const first = await engine.syncNow(1);
-  assert.equal(first.retried,1);
-  assert.equal(await countOutbox(db),1);
-  assert.equal(await db.get("select id from movements where workspace_id=2"),null);
-  corrupt = false;
-  now += 60000;
+  for (corrupt of [
+    receipt => { receipt.row.workspace_id = 2; },
+    receipt => { receipt.status = "unknown"; },
+    receipt => { receipt.status = "noop"; delete receipt.row; },
+    receipt => { receipt.table = "accounts"; },
+    receipt => { receipt.row_id += 1; },
+    receipt => { receipt.row.source_amount = "1.24"; },
+    receipt => { receipt.row.source_account_id = 2; },
+    receipt => { receipt.status = "noop"; receipt.row.client_dedupe_key = "other"; },
+  ]) {
+    const report = await engine.syncNow(1);
+    assert.equal(report.retried,1);
+    assert.equal(report.applied,0);
+    assert.equal(await countOutbox(db),1);
+    assert.equal(await db.get("select id from movements where workspace_id=2"),null);
+    now += 301000;
+  }
+  corrupt = null;
   assert.equal((await engine.syncNow(1)).applied,1);
   await check(1,-1.23);
+});
+
+test("a verified duplicate adopts the existing ID and a conflicting amount is rejected", async t => {
+  const { db, tx, save, check } = await setup(t);
+  const engine = new SyncEngine({db,transport:tx});
+  assert.equal((await engine.syncNow(1)).error,null);
+  for (const [i,key] of ["same","conflict"].entries()) {
+    const pending = await save(key);
+    const id = 1001+i;
+    assert.notEqual(pending.id,id);
+    const [saved] = await tx.pushBatch([{ workspace_id:1, op_id:randomUUID(), kind:"insert", row_id:id,
+      table:"movements", fields:{...fields,client_dedupe_key:key,source_amount:i ? 1.24 : 1.23} }]);
+    assert.equal(saved.status,"applied");
+    const report = await engine.syncNow(1);
+    assert.equal(report.error,null);
+    assert.equal(report.applied,1-i);
+    assert.equal(report.rejected,i);
+    assert.equal(await db.get("SELECT id FROM movements WHERE id=?",[pending.id]),null);
+    await check(1+i,i ? -2.47 : -1.23);
+  }
 });

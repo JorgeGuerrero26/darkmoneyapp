@@ -11,6 +11,7 @@ import {
   type OutboxOp,
 } from "./outbox";
 import { addPoolIds, idsToReserve } from "./id-pool";
+import { exactCents } from "./money";
 import { historyRead, installHistoryInvalidation, readHistoryToken, writeHistoryToken, type HistoryRead } from "./subscription-history";
 import {
   deleteMirrorRows,
@@ -25,6 +26,28 @@ import type { PullCursor, PullResponse, PushOp, PushResult, SyncChange, SyncRepo
 
 // Solo vale para la primera página del mismo ciclo. Nunca se guarda entre sesiones.
 type AttachedRead = { cursors: Record<string, PullCursor>; response: PullResponse };
+
+// Una respuesta HTTP incompleta no puede dar por resuelta el alta ni sustituir su fila.
+function matchesMovementReceipt(op: PushOp, receipt: PushResult): boolean {
+  if (receipt.op_id !== op.op_id || (receipt.table != null && receipt.table !== op.table)) return false;
+  const { row, status } = receipt;
+  if (row && row.workspace_id !== op.workspace_id) return false;
+  if (status === "rejected") return !!receipt.code && (receipt.row_id == null || receipt.row_id === op.row_id);
+  if (status !== "applied" && status !== "noop") return false;
+  if (!row || receipt.table !== op.table || !Number.isSafeInteger(row.id) || row.id <= 0 || row.id !== receipt.row_id) return false;
+  // Un movimiento ya registrado puede tener otro ID reservado, pero exige la misma clave.
+  if (status === "applied" ? row.id !== op.row_id : !op.fields.client_dedupe_key) return false;
+  if (row.status !== (op.fields.status ?? "posted")) return false;
+  for (const key of ["client_dedupe_key", "movement_type", "source_account_id", "destination_account_id", "obligation_id", "subscription_id"]) {
+    if ((row[key] ?? null) !== (op.fields[key] ?? null)) return false;
+  }
+  for (const key of ["source_amount", "destination_amount"]) {
+    if (row[key] == null && op.fields[key] == null) continue;
+    const cents = exactCents(op.fields[key]);
+    if (cents == null || cents !== exactCents(row[key])) return false;
+  }
+  return true;
+}
 
 function scopedRead(changes: PullResponse, workspaceId: number): boolean {
   const valid = (rows: ServerRow[] | undefined) => Array.isArray(rows) &&
@@ -288,9 +311,7 @@ export class SyncEngine {
           const reply = await this.transport.pushMovementAndPull(first, cursors, DIRECT_MIRRORED_TABLES, PULL_PAGE_LIMIT);
           results = reply.results;
           const [receipt] = results;
-          if (results.length !== 1 || receipt.op_id !== first.op_id ||
-              (receipt.row && receipt.row.workspace_id !== workspaceId) ||
-              (receipt.status === "applied" && receipt.row?.id !== first.row_id)) {
+          if (results.length !== 1 || !matchesMovementReceipt(first, receipt)) {
             throw new Error("La confirmación no corresponde al movimiento pendiente.");
           }
           if (receipt.status === "applied" && reply.changes && scopedRead(reply.changes, workspaceId)) {
