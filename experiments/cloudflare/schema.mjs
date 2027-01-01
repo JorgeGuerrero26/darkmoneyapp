@@ -9,6 +9,13 @@ export const parents = {
 };
 
 const now = "strftime('%Y-%m-%dT%H:%M:%f000Z','now')";
+// Timestamps use the same UTC format with six fractional digits as the change cursor.
+export const advanceStamp = (previous, candidate) => `CASE
+  WHEN ${previous}<${candidate} THEN ${candidate}
+  WHEN substr(${previous},21,6)='999999'
+    THEN strftime('%Y-%m-%dT%H:%M:%S',substr(${previous},1,19),'+1 second')||'.000000Z'
+  ELSE substr(${previous},1,20)||printf('%06d',substr(${previous},21,6)+1)||'Z' END`;
+
 const defaults = {
   created_at: now, updated_at: now, metadata: "'{}'", deductions: "'[]'", scheduled_changes: "'[]'",
   status: "'active'", currency_code: "'PEN'", start_date: "CURRENT_DATE", sort_order: 0,
@@ -77,4 +84,46 @@ export function ddl(legacyFixture = false) {
 export async function migrate(db, legacyFixture = false) {
   const statements = ddl(legacyFixture);
   await db.batch(statements.map(q => db.prepare(q)));
+}
+
+// Opt-in lab schema. A random marker per membership lets SQL gate both history
+// queries in the same batch as the permission check, including on receipt replay.
+export async function installHistoryVersions(db) {
+  const token = "lower(hex(randomblob(32)))";
+  const rotate = where => `UPDATE subscription_history_versions SET version=${token} WHERE ${where};`;
+  const statements = [
+    `CREATE TABLE IF NOT EXISTS subscription_history_versions(
+      workspace_id INTEGER NOT NULL, user_id TEXT NOT NULL, version TEXT NOT NULL DEFAULT (${token}),
+      PRIMARY KEY(workspace_id,user_id),
+      FOREIGN KEY(workspace_id,user_id) REFERENCES workspace_members(workspace_id,user_id)
+        ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID`,
+    `INSERT OR IGNORE INTO subscription_history_versions(workspace_id,user_id)
+      SELECT workspace_id,user_id FROM workspace_members`,
+    `CREATE TRIGGER IF NOT EXISTS history_member_add AFTER INSERT ON workspace_members
+      BEGIN INSERT INTO subscription_history_versions(workspace_id,user_id) VALUES(NEW.workspace_id,NEW.user_id); END`,
+    `CREATE TRIGGER IF NOT EXISTS history_member_change AFTER UPDATE ON workspace_members
+      BEGIN ${rotate("workspace_id=NEW.workspace_id AND user_id=NEW.user_id")} END`,
+    // The ordinary touch trigger only handles timestamps strictly before now.
+    "DROP TRIGGER IF EXISTS subscription_occurrences_touch",
+    `CREATE TRIGGER IF NOT EXISTS history_cursor AFTER UPDATE ON subscription_occurrences
+      WHEN NEW.updated_at<=OLD.updated_at AND (${Object.keys(columns[child]).map(k=>`NEW.${k} IS NOT OLD.${k}`).join(" OR ")})
+      BEGIN UPDATE subscription_occurrences SET updated_at=${advanceStamp("OLD.updated_at",now)} WHERE id=NEW.id; END`,
+  ];
+  for (const action of ["INSERT","UPDATE","DELETE"]) {
+    const refs = action === "INSERT" ? ["NEW"] : action === "DELETE" ? ["OLD"] : ["OLD","NEW"];
+    const parents = refs.map(ref=>ref+".subscription_id").join(",");
+    const spaces = refs.map(ref=>ref+".workspace_id").join(",");
+    const parentChange = action === "UPDATE" ? "WHEN NEW.workspace_id<>OLD.workspace_id OR NEW.id<>OLD.id" : "";
+    // A cursor repair sees only the destination. The outer update must also
+    // invalidate the original parent when a payment moves between subscriptions.
+    const childChange = action === "UPDATE"
+      ? "WHEN NEW.updated_at>OLD.updated_at OR NEW.subscription_id<>OLD.subscription_id" : "";
+    statements.push(
+      `CREATE TRIGGER IF NOT EXISTS history_parent_${action} AFTER ${action} ON subscriptions ${parentChange}
+        BEGIN ${rotate("workspace_id IN ("+spaces+")")} END`,
+      `CREATE TRIGGER IF NOT EXISTS history_payment_${action} AFTER ${action} ON subscription_occurrences ${childChange}
+        BEGIN ${rotate("workspace_id IN (SELECT workspace_id FROM subscriptions WHERE id IN ("+parents+"))")} END`,
+    );
+  }
+  await db.batch(statements.map(q=>db.prepare(q)));
 }

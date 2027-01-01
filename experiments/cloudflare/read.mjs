@@ -4,24 +4,28 @@ import { normalize, utc } from "./values.mjs";
 
 // Each statement enforces membership in the same D1 batch. The outer joins
 // distinguish an authorized empty history (null ID) from denied access (no rows).
-function historyStatements({ sql, ws, uid }, base, limit) {
+function historyStatements({ sql, ws, uid }, base, limit, token = null) {
   const { since, after } = base;
+  // Uncorrelated lookup: a valid proof skips the ID list and both index ranges.
+  const scope = "m.workspace_id=? AND m.user_id=?" + (token ? ` AND NOT EXISTS(
+    SELECT 1 FROM subscription_history_versions WHERE workspace_id=? AND user_id=? AND version=?)` : "");
+  const args = token ? [ws,uid,ws,uid,token] : [ws,uid];
   // Two disjoint index ranges avoid scanning every row sharing the last
   // timestamp. The global order and limit apply across all subscriptions.
   const page = `SELECT t.*,s.workspace_id FROM workspace_members m
     JOIN subscriptions s ON s.workspace_id=m.workspace_id
     CROSS JOIN subscription_occurrences t ON t.subscription_id=s.id
-    WHERE m.workspace_id=? AND m.user_id=?`;
+    WHERE ${scope}`;
   return [
     sql(`SELECT t.id FROM workspace_members m
       LEFT JOIN subscriptions s ON s.workspace_id=m.workspace_id
       LEFT JOIN subscription_occurrences t ON t.subscription_id=s.id
-      WHERE m.workspace_id=? AND m.user_id=?`, ws, uid),
+      WHERE ${scope}`, ...args),
     after === 0
-      ? sql(`${page} AND t.updated_at>=? ORDER BY t.updated_at,t.id LIMIT ?`, ws, uid, since, limit + 1)
+      ? sql(`${page} AND t.updated_at>=? ORDER BY t.updated_at,t.id LIMIT ?`, ...args, since, limit + 1)
       : sql(`${page} AND t.updated_at=? AND t.id>?
           UNION ALL ${page} AND t.updated_at>?
-          ORDER BY updated_at,id LIMIT ?`, ws, uid, since, after, ws, uid, since, limit + 1),
+          ORDER BY updated_at,id LIMIT ?`, ...args, since, after, ...args, since, limit + 1),
   ];
 }
 
@@ -63,6 +67,7 @@ export async function read(ctx, path, body) {
   const time = Date.now();
   const floor = utc(new Date(time - 120000).toISOString());
   const server_time = utc(new Date(time).toISOString());
+  if (nested || live) check(body.history_token === undefined);
   if (nested) {
     const base = cursorBase(body.cursor);
     const results = await ctx.db.batch(historyStatements(ctx, base, limit));
@@ -89,10 +94,20 @@ function planRead(ctx,body,live,floor,server_time) {
   const tables = {};
   // Cold starts and older clients keep the separate history endpoint. The live-ID
   // query also tells us whether the caller still belongs to this workspace.
-  const history = body.include_history && cursors[child]?.since != null ? cursorBase(cursors[child]) : null;
-  const statements = history ? historyStatements(ctx, history, limit) : [
-    ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid),
-  ];
+  const requested = body.history_token !== undefined;
+  if (requested) check(body.include_history === true && (body.history_token === null ||
+    (typeof body.history_token === "string" && /^[a-f0-9]{64}$/.test(body.history_token))));
+  const versioned = requested && ctx.historyVersions;
+  const history = versioned || (body.include_history && cursors[child]?.since != null) ? cursorBase(cursors[child]) : null;
+  const sent = versioned && history.since ? body.history_token : null;
+  const statements = [];
+  if (versioned) {
+    statements.push(ctx.sql(`SELECT v.version FROM workspace_members m
+      JOIN subscription_history_versions v USING(workspace_id,user_id)
+      WHERE m.workspace_id=? AND m.user_id=?`,ctx.ws,ctx.uid));
+  }
+  if (history) statements.push(...historyStatements(ctx,history,limit,sent));
+  else statements.push(ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid));
   const offset = statements.length;
   const bases = {};
   for (const table of names) {
@@ -120,7 +135,16 @@ function planRead(ctx,body,live,floor,server_time) {
     const response = { server_time, tables };
     // SyncEngine consumes the first history page only after the last direct page.
     if (history && !Object.values(tables).some(page => page.has_more)) {
-      response.subscription_history = { ...historyPage(results, history, limit, floor), server_time };
+      const version = versioned ? results[0].results[0].version : null;
+      if (sent && version === sent) {
+        return { ...response, history_unchanged:true, history_token:version };
+      }
+      const page = historyPage(versioned ? results.slice(1,3) : results, history, limit, floor);
+      response.subscription_history = { ...page, server_time };
+      if (versioned) {
+        response.history_unchanged = false;
+        response.history_token = page.has_more ? null : version;
+      }
     }
     return response;
   }

@@ -1,6 +1,6 @@
 import { check, id, member, object, uuid } from "./access.mjs";
 import { columns, events, writableTables } from "./columns.mjs";
-import { parents } from "./schema.mjs";
+import { advanceStamp, parents } from "./schema.mjs";
 import { date, decimal, normalize, utc } from "./values.mjs";
 
 const managed = ["id","workspace_id","created_at","updated_at","created_by_user_id","updated_by_user_id"];
@@ -161,11 +161,7 @@ async function insertMovement(ctx, op, plan) {
       // Advance by one microsecond if the previous write used the same millisecond
       // or the clock moved backwards. The next reader must never skip this row.
       sql(`INSERT INTO revisions(ws,version,stamp) SELECT ?,1,? WHERE ${fresh}
-        ON CONFLICT(ws) DO UPDATE SET version=version+1,stamp=CASE
-          WHEN stamp<excluded.stamp THEN excluded.stamp
-          WHEN substr(stamp,21,6)='999999'
-            THEN strftime('%Y-%m-%dT%H:%M:%S',substr(stamp,1,19),'+1 second')||'.000000Z'
-          ELSE substr(stamp,1,20)||printf('%06d',substr(stamp,21,6)+1)||'Z' END`,
+        ON CONFLICT(ws) DO UPDATE SET version=version+1,stamp=${advanceStamp("stamp","excluded.stamp")}`,
         ws, nextStamp(), ...args),
       sql(`INSERT INTO movements(${Object.keys(fields)},created_at,updated_at)
         SELECT ${Object.keys(fields).map(() => "?")},stamp,stamp FROM revisions WHERE ws=? AND ${fresh}`,

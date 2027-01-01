@@ -1,7 +1,7 @@
 import { local } from "./local.mjs";
-import { migrate } from "./schema.mjs";
+import { installHistoryVersions, migrate } from "./schema.mjs";
 
-export async function server({ legacyFixture = false, verify, accountsOnly = false } = {}) {
+export async function server({ legacyFixture = false, verify, accountsOnly = false, historyVersions = false } = {}) {
   const env = await local(["access", "columns", "values", "read", "schema", "write"], `
     import { api, check } from "./access.mjs";
     import { planChanges, read } from "./read.mjs";
@@ -10,12 +10,15 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
       if (${accountsOnly === true}) {
         check(path === "pull_changes" && body.tables?.length === 1 && body.tables[0] === "accounts" && !body.include_history,403);
       }
+      ctx.historyVersions = ${historyVersions === true};
       if (path === "push_and_pull") return write(ctx,"push_batch",body,planChanges(ctx,body));
       return ["reserve_ids","reserve_id_blocks","push_batch"].includes(path) ? write(ctx,path,body) : read(ctx,path,body);
     }, ${accountsOnly === true});
   `, verify);
-  try { await migrate(env.db, legacyFixture); }
-  catch (error) { await env.close(); throw error; }
+  try {
+    await migrate(env.db, legacyFixture);
+    if (historyVersions) await installHistoryVersions(env.db);
+  } catch (error) { await env.close(); throw error; }
   const metrics = [];
   const transportFor = (uid, hooks = {}) => {
     const { send, expire } = env.login(uid);
@@ -31,7 +34,11 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
     }
     return {
       expire,
-      pullChanges: (ws, cursors, tables, limit) => call("pull_changes", { ws, cursors, tables, limit, include_history: hooks.includeHistory }),
+      historyVersions: !!hooks.historyVersions,
+      pullChanges: (ws, cursors, tables, limit, token) => call("pull_changes", {
+        ws, cursors, tables, limit, include_history: hooks.historyVersions || hooks.includeHistory,
+        history_token: hooks.historyVersions ? token ?? null : undefined,
+      }),
       pullSubscriptionOccurrences: (ws, cursor, limit) => call("pull_subscription_occurrences", { ws, cursor, limit }),
       liveIds: (ws, tables) => call("sync_live_ids", { ws, tables }),
       reserveIdBlocks: (ws, counts) => call("reserve_id_blocks", { ws, counts }),
