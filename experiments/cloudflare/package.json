@@ -8,9 +8,11 @@
     "test:b": "cd ../.. && node --test --test-concurrency=1 experiments/cloudflare/phase-b/*.test.mjs"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "fake-indexeddb": "6.2.9",
     "jose": "6.3.1",
     "miniflare": "5.20261217.1",
+    "playwright-core": "1.66.1",
     "tsx": "4.23.18"
   }
 }
