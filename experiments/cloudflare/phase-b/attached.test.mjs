@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import "tsx/cjs";
 import { server } from "../server.mjs";
@@ -281,4 +284,61 @@ test("partial payment edits and removals roll back together, reapply once and ne
   assert.equal((await engine.syncNow(1)).error,null);
   assert.deepEqual(paths(),["pull_changes","pull_subscription_occurrences"]);
   assert.deepEqual(await values(),[212]);
+});
+
+test("a WAL mirror reopened offline catches up through 16 changes and reconciles a longer gap", async t=>{
+  const d=await server({historyDeltas:true});
+  t.after(d.close);
+  const uid=randomUUID();
+  await d.addMember(1,uid);
+  const run = q=>d.db.prepare(q).run();
+  await run(`INSERT INTO subscriptions(workspace_id,name,amount,frequency,next_due_date)
+    VALUES(1,'fixture','1.98','monthly','2026-01-01')`);
+  await run(`INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
+    VALUES(1,'2026-01-01','1.98'),(1,'2026-02-01','2.03')`);
+  const dir=await mkdtemp(join(tmpdir(),"dm-payments-"));
+  const file=join(dir,"mirror.db");
+  let db;
+  t.after(async ()=>{
+    if (db) await db.close();
+    await rm(dir,{recursive:true});
+  });
+  let offline=false, reply;
+  const tx=d.transportFor(uid,{historyVersions:true,historyDeltas:true,failAll:()=>offline});
+  const sync=()=>new SyncEngine({db,transport:{...tx,async pullChanges(...args) {
+    reply=await tx.pullChanges(...args);
+    return reply;
+  }}}).syncNow(1);
+  const open=async ()=>{
+    db=createTestDriver(file);
+    await db.exec("pragma journal_mode=wal; pragma synchronous=normal;");
+  };
+  const close=async ()=>{ await db.close(); db=null; };
+  const amounts=async ()=>(await db.all("SELECT money_cents FROM subscription_occurrences ORDER BY id")).map(r=>r.money_cents);
+  await open();
+  assert.equal((await sync()).error,null);
+  assert.deepEqual(await amounts(),[198,203]);
+  await close();
+  for(let i=0;i<15;i++) await run(`UPDATE subscription_occurrences SET expected_amount='3.${10+i}' WHERE id=1`);
+  await run("DELETE FROM subscription_occurrences WHERE id=2");
+  await open();
+  offline=true;
+  assert.match((await sync()).error,/Network request failed/);
+  assert.deepEqual(await amounts(),[198,203]);
+  offline=false;
+  assert.equal((await sync()).error,null);
+  assert.deepEqual(reply.history_delta.ids,[1,2]);
+  assert.deepEqual(await amounts(),[324]);
+  await close();
+  await open();
+  assert.deepEqual(await amounts(),[324]);
+  assert.equal((await sync()).error,null);
+  assert.equal(reply.history_unchanged,true);
+  await close();
+  for(let i=0;i<17;i++) await run(`UPDATE subscription_occurrences SET expected_amount='4.${10+i}' WHERE id=1`);
+  await open();
+  assert.equal((await sync()).error,null);
+  assert.deepEqual(reply.subscription_history.live_ids,[1]);
+  assert.deepEqual(await amounts(),[426]);
+  assert.equal(await countOutbox(db),0);
 });
