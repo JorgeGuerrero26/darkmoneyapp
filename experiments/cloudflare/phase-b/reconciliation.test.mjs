@@ -86,3 +86,33 @@ test("both HTTP adapters reconcile the exact scoped ID sets with old and new cli
     await assert.rejects(tr.pullChanges(1,{},["accounts"],100),/403/);
   }
 });
+
+test("D1 blocks keep empty membership, exact bucket boundaries, version reuse and revoked access distinct",async t=>{
+  const user=randomUUID(), auth="Bearer "+randomUUID();
+  const d=await server({historyDeltas:true,verify:h=>h===auth?user:null});
+  t.after(d.close);
+  await d.addMember(1,user);
+  const tr=httpTransport(d.origin,auth,[],{historyDeltas:true,idRanges:true});
+  const cursor={since:"2040-01-01T00:00:00Z",after_id:0};
+  const page=()=>tr.pullSubscriptionOccurrences(1,cursor,50);
+  const direct=async()=> (await tr.liveIds(1,["movements"])).movements;
+  assert.deepEqual(await direct(),[]);
+  assert.deepEqual((await page()).live_ids,[]);
+  await d.db.prepare(`insert into subscriptions(workspace_id,name,amount,frequency,next_due_date)
+    values(1,'fixture','19.29','monthly','2025-01-01'),(1,'empty','22.99','monthly','2025-01-01')`).run();
+  const ids=[1,16383,16384,16385,32768,2**40+1,Number.MAX_SAFE_INTEGER];
+  for(const [i,id] of ids.entries()){
+    await d.db.prepare("insert into movements(id,workspace_id,movement_type,occurred_at) values(?,1,'expense','2025-01-01T00:00:00Z')").bind(id).run();
+    await d.db.prepare("insert into subscription_occurrences(id,subscription_id,due_date,expected_amount) values(?,1,?,'19.29')")
+      .bind(id,"2025-01-0"+(i+1)).run();
+  }
+  assert.deepEqual(await direct(),ids);
+  assert.deepEqual((await page()).live_ids,ids);
+  const pull=token=>tr.pullChanges(1,{subscription_occurrences:cursor},["accounts"],100,token);
+  const full=await pull(null);
+  assert.deepEqual(full.subscription_history.live_ids,ids);
+  assert.ok(full.history_token);
+  assert.equal((await pull(full.history_token)).history_unchanged,true);
+  await d.db.prepare("delete from workspace_members").run();
+  for(const request of [direct,page,()=>pull(full.history_token)]) await assert.rejects(request(),/403/);
+});
