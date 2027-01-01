@@ -147,6 +147,12 @@ export const SCHEMA_VERSION = MIGRATIONS.length;
 // Son índices de lectura opcionales, sin cambios de formato. Mantener user_version
 // permite volver al cliente v4 con su cola intacta. También cubre bases ya migradas.
 const MOVEMENT_READ_INDEXES = `
+  create index if not exists recurring_income_occurrences_movement_idx
+    on recurring_income_occurrences (json_extract(data, '$.movement_id'), workspace_id)
+    where json_extract(data, '$.movement_id') is not null;
+  create index if not exists subscription_occurrences_movement_idx
+    on subscription_occurrences (json_extract(data, '$.movement_id'), workspace_id)
+    where json_extract(data, '$.movement_id') is not null;
   create index if not exists movements_ws_dedupe_idx
     on movements (workspace_id, json_extract(data, '$.client_dedupe_key'))
     where json_extract(data, '$.client_dedupe_key') is not null;
