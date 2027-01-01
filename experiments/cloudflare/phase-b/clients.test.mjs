@@ -59,6 +59,10 @@ test("mobile and web selectors use a read-only Worker with the Supabase client i
     assert.equal(r.status,403);
     await r.text();
   }
+  const denied = await d.login(session).send("pull_changes", {ws:1, tables:["accounts"], limit:1, include_history:true,
+    cursors:{subscription_occurrences:{since:"2025-01-01T00:00:00Z"}}});
+  assert.equal(denied.status,403);
+  await denied.text();
   await d.db.prepare("DELETE FROM workspace_members").run();
   await assert.rejects(mobile(config,1,reference,read));
 });

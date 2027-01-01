@@ -58,6 +58,12 @@ test("paired HTTP subscription history, tied cursors, payments, removals and per
   const pgMetrics = [];
   const a = httpTransport(pgOrigin, token, pgMetrics);
   const b = httpTransport(d.origin, token, d.metrics);
+  const bundled = httpTransport(d.origin,token,d.metrics,{includeHistory:true});
+  async function checkJoined(cursor, reference, limit = 50) {
+    const page = await bundled.pullChanges(1,{subscription_occurrences:cursor},["accounts"],limit);
+    assert.equal(d.metrics.at(-1).dbCalls,1);
+    assert.deepEqual(comparable(page.subscription_history),comparable(reference));
+  }
   async function pair(cursor, reverse = false, limit = 50) {
     const pull = client => client.pullSubscriptionOccurrences(1, cursor, limit);
     const first = await pull(reverse ? b : a);
@@ -117,9 +123,13 @@ test("paired HTTP subscription history, tied cursors, payments, removals and per
     await pg.admin.exec(change);
     await d.db.prepare(change).run();
   }
-  const boundary = await pair({ since: at, after_id: count - 2 });
+  const edge = { since: at, after_id: count - 2 };
+  const boundary = await pair(edge);
+  await checkJoined(edge,boundary);
+  await checkJoined({since:at,after_id:0},await pair({since:at,after_id:0}));
   assert.deepEqual(boundary.rows.map(r => r.id), [count - 1, count, 2]);
   const changed = await pair(cursor);
+  await checkJoined(cursor,changed);
   assert.deepEqual(changed.rows.map(r => [r.id,r.expected_amount]), [[2,"9.87"]]);
   assert.deepEqual(changed.live_ids, live.slice(1));
   await assert.rejects(b.pullSubscriptionOccurrences(2, {}, 50), /403/);
@@ -131,6 +141,7 @@ test("paired HTTP subscription history, tied cursors, payments, removals and per
     await pg.admin.exec(change);
     await d.db.prepare(change).run();
     const empty = await pair(changed.next);
+    await checkJoined(changed.next,empty);
     assert.deepEqual(empty.rows, []);
     assert.deepEqual(empty.live_ids, []);
     assert.equal(empty.has_more, false);

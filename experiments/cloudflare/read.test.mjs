@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import "tsx/cjs";
 import { createTestServer } from "../../lib/offline/__tests__/helpers/pglite-server.ts";
 import { server } from "./server.mjs";
+import { read } from "./read.mjs";
 import { child, direct, columns } from "./columns.mjs";
 import { date, decimal, utc } from "./values.mjs";
 import { migrate } from "./schema.mjs";
@@ -121,4 +122,48 @@ test("strict catalog, all non-empty tables, nullable fields, child scope and cas
   await d.db.prepare("DELETE FROM subscriptions WHERE id=1").run();
   assert.deepEqual((await tx.pullSubscriptionOccurrences(1, {}, 1)).live_ids, []);
   await assert.rejects(d.db.prepare("INSERT INTO accounts(workspace_id,name,id) VALUES(1,'x',9007199254740992)").run());
+});
+
+test("joined history is opt-in, paginated and scoped inside the same D1 batch", async t => {
+  const d = await server();
+  t.after(d.close);
+  const uid = randomUUID();
+  await d.addMember(1,uid,"viewer");
+  const client = d.transportFor(uid,{ includeHistory:true });
+  await d.db.exec([
+    "INSERT INTO accounts(workspace_id,name) VALUES(1,'first'),(1,'second'),(2,'private')",
+    "INSERT INTO subscriptions(workspace_id,name,amount,frequency,next_due_date) VALUES(1,'a','1.00','monthly','2024-01-01'),(2,'b','2.00','monthly','2024-01-01')",
+    "INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(1,'2024-01-01','1.00'),(1,'2024-02-01','2.00'),(2,'2024-01-01','999.99')",
+  ].join(";\n"));
+  const tables = ["accounts"];
+  const cursors = { [child]: { since:past, after_id:0 } };
+  assert.equal((await d.transportFor(uid).pullChanges(1,cursors,tables,2)).subscription_history,undefined);
+  assert.equal((await client.pullChanges(1,{},tables,2)).subscription_history,undefined);
+  const more = await client.pullChanges(1,cursors,tables,1);
+  assert.ok(more.tables.accounts.has_more);
+  assert.equal(more.subscription_history,undefined);
+  const last = await client.pullChanges(1,{ ...cursors, accounts:more.tables.accounts.next },tables,1);
+  assert.equal(d.metrics.at(-1).dbCalls,1);
+  assert.equal(d.metrics.at(-1).queries,3);
+  assert.deepEqual(last.tables.accounts.rows.map(r=>r.name),["second"]);
+  assert.deepEqual(last.subscription_history.live_ids,[1,2]);
+  assert.equal(last.subscription_history.has_more,true);
+  assert.deepEqual(last.subscription_history.rows.map(r=>r.expected_amount),["1.00"]);
+  const next = await client.pullSubscriptionOccurrences(1,last.subscription_history.next,1);
+  assert.deepEqual(next.rows.map(r=>r.expected_amount),["2.00"]);
+  await assert.rejects(client.pullChanges(2,cursors,tables,2), /403/);
+  await assert.rejects(client.pullChanges(1,{[child]:{since:past,after_id:-1}},tables,2), /400/);
+  let revoked = false;
+  const ctx = { ws:1,uid,sql:(query,...args)=>d.db.prepare(query).bind(...args),db:{
+    async batch(statements) {
+      await d.db.prepare("DELETE FROM workspace_members WHERE workspace_id=1").run();
+      const results = await d.db.batch(statements);
+      assert.ok(results.every(r => r.results.length === 0));
+      revoked = true;
+      return results;
+    },
+  }};
+  await assert.rejects(read(ctx,"pull_changes",{cursors,tables,limit:10,include_history:true}), err=>err.status===403);
+  assert.equal(revoked,true);
+  await assert.rejects(client.liveIds(1,tables), /403/);
 });

@@ -21,10 +21,11 @@ test("paired HTTP sample with identical loopback transport and synthetic authori
 
 test("paired HTTP sample with grouped reservations on both engines", t => measure(t,true,true));
 
-// In this fixture the three calls are sequential. Reject changes in the cycle
+test("paired HTTP sample with joined history and grouped IDs on both engines", t => measure(t,true,true,true));
+
+// The calls are sequential. Reject changes in the cycle
 // before attributing its remaining wall time to work outside the HTTP transport.
-const confirmationPaths = ["push_batch", "pull_changes", "pull_subscription_occurrences"];
-function recordConfirmation(measurements, calls) {
+function recordConfirmation(measurements, calls, confirmationPaths) {
   assert.deepEqual(calls.map(c => c.path), confirmationPaths);
   let remaining = measurements.confirm.at(-1);
   for (const { path, elapsedMs } of calls) {
@@ -36,7 +37,9 @@ function recordConfirmation(measurements, calls) {
   (measurements.outsideHttp ??= []).push(remaining);
 }
 
-async function measure(t,http,grouped = false) {
+async function measure(t,http,grouped = false,joined = false) {
+  const confirmationPaths = ["push_batch","pull_changes"];
+  if (!joined) confirmationPaths.push("pull_subscription_occurrences");
   const pg = await createTestServer();
   t.after(pg.close);
   const userId = randomUUID();
@@ -51,6 +54,13 @@ async function measure(t,http,grouped = false) {
     pgTransport.reserveIdBlocks = (ws,counts) => pg.asUser(userId,async () =>
       (await pg.db.query("select public.reserve_id_blocks($1,$2::jsonb) blocks",[ws,JSON.stringify(counts)])).rows[0].blocks);
   }
+  if (joined) {
+    const migration = new URL("../../../supabase/migrations/20261231160000_pull_changes_delta.sql",import.meta.url);
+    await pg.admin.exec(await readFile(migration,"utf8"));
+    pgTransport.pullWithHistory = (ws,cursors,tables,limit) => pg.asUser(userId,async () =>
+      (await pg.db.query("select public.pull_changes_delta($1,$2::jsonb,$3::text[],$4,true) as result",
+        [ws,JSON.stringify(cursors),tables,limit])).rows[0].result);
+  }
   const localPG = http && await pgListener(t,pgTransport,authorization);
   const stamp = "2024-02-29T12:00:00.000000Z";
   const seed = "INSERT INTO accounts(workspace_id,name,opening_balance) VALUES(1,'fixture',1000)";
@@ -64,7 +74,7 @@ async function measure(t,http,grouped = false) {
     await lab.addMember(1,userId);
     const metrics = lab === pg ? pgMetrics : d.metrics;
     const transport = http
-      ? httpTransport(lab === pg ? localPG : d.origin,authorization,metrics)
+      ? httpTransport(lab === pg ? localPG : d.origin,authorization,metrics,{includeHistory:joined || undefined})
       : lab.transportFor(userId);
     if (!grouped) delete transport.reserveIdBlocks;
     const db = createTestDriver();
@@ -102,14 +112,19 @@ async function measure(t,http,grouped = false) {
       assert.ok(saved);
       const beforeConfirm = client.metrics.length;
       assert.equal((await time("confirm",() => engine.syncNow(1))).applied,1);
-      if (http) recordConfirmation(measurements, client.metrics.slice(beforeConfirm));
+      const calls = client.metrics.slice(beforeConfirm);
+      if (http) recordConfirmation(measurements, calls, confirmationPaths);
+      if (client.backend === "D1") {
+        assert.deepEqual(calls.map(c=>c.path),confirmationPaths);
+        assert.ok(calls.every(c=>c.dbCalls === 1));
+      }
       assert.equal(await countOutbox(db),0);
       assert.equal((await time("resume",() => new SyncEngine({db,transport}).syncNow(1))).error,null);
     }
   }
   for (const client of clients) {
     assert.equal((await computeAccountBalances(client.db,1))[0].currentBalance,800);
-    const summary = { backend:client.backend, n:N, errors:client.errors, retries:client.retries };
+    const summary = { backend:client.backend, grouped, joined, n:N, errors:client.errors, retries:client.retries };
     for (const [name,x] of Object.entries(client.measurements)) {
       assert.equal(x.length,N,name);
       x.sort((a,b) => a-b);
@@ -154,6 +169,7 @@ async function measure(t,http,grouped = false) {
   }
   const paths = report("D1",d.metrics,["dbCalls","queries","read","written","sent","received"]);
   if (http) assert.deepEqual(report("PG",pgMetrics,["sent","received"]),paths);
+  assert.equal(paths.pull_subscription_occurrences,joined ? N : 4*N);
   assert.equal(paths.reserve_ids ?? 0,grouped ? 0 : N * 14);
   assert.equal(paths.reserve_id_blocks ?? 0,grouped ? N : 0);
 }

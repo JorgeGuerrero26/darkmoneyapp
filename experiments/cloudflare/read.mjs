@@ -4,7 +4,7 @@ import { normalize, utc } from "./values.mjs";
 
 // Each statement enforces membership in the same D1 batch. The outer joins
 // distinguish an authorized empty history (null ID) from denied access (no rows).
-async function subscriptionHistory({ sql, db, ws, uid }, base, limit, floor) {
+function historyStatements({ sql, ws, uid }, base, limit) {
   const { since, after } = base;
   // Two disjoint index ranges avoid scanning every row sharing the last
   // timestamp. The global order and limit apply across all subscriptions.
@@ -12,7 +12,7 @@ async function subscriptionHistory({ sql, db, ws, uid }, base, limit, floor) {
     JOIN subscriptions s ON s.workspace_id=m.workspace_id
     CROSS JOIN subscription_occurrences t ON t.subscription_id=s.id
     WHERE m.workspace_id=? AND m.user_id=?`;
-  const [active, changes] = await db.batch([
+  return [
     sql(`SELECT t.id FROM workspace_members m
       LEFT JOIN subscriptions s ON s.workspace_id=m.workspace_id
       LEFT JOIN subscription_occurrences t ON t.subscription_id=s.id
@@ -22,7 +22,10 @@ async function subscriptionHistory({ sql, db, ws, uid }, base, limit, floor) {
       : sql(`${page} AND t.updated_at=? AND t.id>?
           UNION ALL ${page} AND t.updated_at>?
           ORDER BY updated_at,id LIMIT ?`, ws, uid, since, after, ws, uid, since, limit + 1),
-  ]);
+  ];
+}
+
+function historyPage([active, changes], base, limit, floor) {
   check(active.results.length, 403);
   // Sort IDs without a temporary SQL table. IDs are positive safe integers.
   const live_ids = active.results.filter(r => r.id != null).map(r => r.id).sort((a,b) => a-b);
@@ -49,28 +52,41 @@ function changePage(table, page, base, limit, floor) {
 
 export async function read(ctx, path, body) {
   const nested = path === "pull_subscription_occurrences";
-  if (!nested) await member(ctx);
   const live = path === "sync_live_ids";
-  check(live || nested || path === "pull_changes");
+  if (!live && !nested && path !== "pull_changes") {
+    await member(ctx);
+    check(false);
+  }
+  check(body.include_history === undefined || (path === "pull_changes" && typeof body.include_history === "boolean"));
   const { limit, cursors = {} } = body;
   check(object(cursors) && (live || (id(limit) && limit <= 1000)));
   const time = Date.now();
   const floor = utc(new Date(time - 120000).toISOString());
   const server_time = utc(new Date(time).toISOString());
   if (nested) {
-    const page = await subscriptionHistory(ctx, cursorBase(body.cursor), limit, floor);
+    const base = cursorBase(body.cursor);
+    const results = await ctx.db.batch(historyStatements(ctx, base, limit));
+    const page = historyPage(results, base, limit, floor);
     return { ...page, server_time };
   }
   const names = body.tables;
   check(Array.isArray(names) && names.length > 0 && names.length <= direct.length);
   check(new Set(names).size === names.length && names.every(t => direct.includes(t)));
   const tables = {};
-  const statements = [];
+  // Cold starts and older clients keep the separate history endpoint. The live-ID
+  // query also tells us whether the caller still belongs to this workspace.
+  const history = body.include_history && cursors[child]?.since != null ? cursorBase(cursors[child]) : null;
+  const statements = history ? historyStatements(ctx, history, limit) : [
+    ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid),
+  ];
+  const offset = statements.length;
   const bases = {};
   for (const table of names) {
     const own = table === "workspace_financial_goals";
-    const scope = table + " t WHERE t.workspace_id=?" + (own ? " AND t.user_id=?" : "");
-    const params = own ? [ctx.ws,ctx.uid] : [ctx.ws];
+    // Keep each query scoped even if membership is revoked before the batch.
+    const scope = table + " t WHERE t.workspace_id=(SELECT workspace_id FROM workspace_members WHERE workspace_id=? AND user_id=?)"
+      + (own ? " AND t.user_id=?" : "");
+    const params = own ? [ctx.ws,ctx.uid,ctx.uid] : [ctx.ws,ctx.uid];
     if (live) {
       statements.push(ctx.sql("SELECT t.id FROM " + scope + " ORDER BY t.id", ...params));
       continue;
@@ -81,9 +97,16 @@ export async function read(ctx, path, body) {
       AND (t.updated_at,t.id)>(?,?) ORDER BY t.updated_at,t.id LIMIT ?`, ...params, since, after, limit + 1));
   }
   const results = await ctx.db.batch(statements);
+  check(results[0].results.length, 403);
   for (const [i,table] of names.entries()) {
-    const page = results[i].results;
+    const page = results[offset + i].results;
     tables[table] = live ? page.map(r => r.id) : changePage(table, page, bases[table], limit, floor);
   }
-  return live ? tables : { server_time, tables };
+  if (live) return tables;
+  const response = { server_time, tables };
+  // SyncEngine consumes the first history page only after the last direct page.
+  if (history && !Object.values(tables).some(page => page.has_more)) {
+    response.subscription_history = { ...historyPage(results, history, limit, floor), server_time };
+  }
+  return response;
 }

@@ -8,7 +8,7 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
     import { write } from "./write.mjs";
     export default api((ctx,path,body) => {
       if (${accountsOnly === true}) {
-        check(path === "pull_changes" && body.tables?.length === 1 && body.tables[0] === "accounts",403);
+        check(path === "pull_changes" && body.tables?.length === 1 && body.tables[0] === "accounts" && !body.include_history,403);
       }
       return ["reserve_ids","reserve_id_blocks","push_batch"].includes(path) ? write(ctx,path,body) : read(ctx,path,body);
     }, ${accountsOnly === true});
@@ -30,7 +30,7 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
     }
     return {
       expire,
-      pullChanges: (ws, cursors, tables, limit) => call("pull_changes", { ws, cursors, tables, limit }),
+      pullChanges: (ws, cursors, tables, limit) => call("pull_changes", { ws, cursors, tables, limit, include_history: hooks.includeHistory }),
       pullSubscriptionOccurrences: (ws, cursor, limit) => call("pull_subscription_occurrences", { ws, cursor, limit }),
       liveIds: (ws, tables) => call("sync_live_ids", { ws, tables }),
       reserveIdBlocks: (ws, counts) => call("reserve_id_blocks", { ws, counts }),

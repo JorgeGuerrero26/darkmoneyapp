@@ -5,7 +5,9 @@ import { once } from "node:events";
 
 export async function pgListener(t,tx,authorization) {
   const methods = new Map([
-    ["/pull_changes", b => tx.pullChanges(b.ws,b.cursors,b.tables,b.limit)],
+    ["/pull_changes", b => b.include_history && tx.pullWithHistory
+      ? tx.pullWithHistory(b.ws,b.cursors,b.tables,b.limit)
+      : tx.pullChanges(b.ws,b.cursors,b.tables,b.limit)],
     ["/pull_subscription_occurrences", b => tx.pullSubscriptionOccurrences(b.ws,b.cursor,b.limit)],
     ["/sync_live_ids", b => tx.liveIds(b.ws,b.tables)],
     ["/reserve_ids", b => tx.reserveIds(b.ws,b.table,b.count)],
@@ -39,7 +41,7 @@ export async function pgListener(t,tx,authorization) {
   return "http://127.0.0.1:" + listener.address().port;
 }
 
-export function httpTransport(origin,authorization,metrics) {
+export function httpTransport(origin,authorization,metrics,{ includeHistory } = {}) {
   const url = new URL(origin);
   if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw Error("local only");
   async function call(path,args) {
@@ -56,7 +58,7 @@ export function httpTransport(origin,authorization,metrics) {
     return value;
   }
   return {
-    pullChanges:(ws,cursors,tables,limit) => call("pull_changes",{ws,cursors,tables,limit}),
+    pullChanges:(ws,cursors,tables,limit) => call("pull_changes",{ws,cursors,tables,limit,include_history:includeHistory}),
     pullSubscriptionOccurrences:(ws,cursor,limit) => call("pull_subscription_occurrences",{ws,cursor,limit}),
     liveIds:(ws,tables) => call("sync_live_ids",{ws,tables}),
     reserveIds:(ws,table,count) => call("reserve_ids",{ws,table,count}),
