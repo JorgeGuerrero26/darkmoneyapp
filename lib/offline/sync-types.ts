@@ -68,6 +68,10 @@ export interface SyncTransport {
   liveIds(workspaceId: number, tables: readonly string[]): Promise<Record<string, number[]>>;
   /** Un fallo del lote entero (sin red, timeout) se lanza; un rechazo de una operación llega en su resultado. */
   pushBatch(ops: PushOp[]): Promise<PushResult[]>;
+  /** Solo el transporte de laboratorio ofrece esta ruta. Sin changes se lee por separado. */
+  pushMovementAndPull?(
+    op: PushOp, cursors: Record<string, PullCursor>, tables: readonly string[], limit: number,
+  ): Promise<{ results: PushResult[]; changes?: PullResponse }>;
   /** null: servidor Fase 1 todavía sin el RPC de lectura del hijo. */
   pullSubscriptionOccurrences?(workspaceId: number, cursor: PullCursor, limit: number): Promise<SubscriptionOccurrencePull | null>;
 }

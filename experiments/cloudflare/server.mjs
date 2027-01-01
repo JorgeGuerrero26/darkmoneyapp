@@ -4,12 +4,13 @@ import { migrate } from "./schema.mjs";
 export async function server({ legacyFixture = false, verify, accountsOnly = false } = {}) {
   const env = await local(["access", "columns", "values", "read", "schema", "write"], `
     import { api, check } from "./access.mjs";
-    import { read } from "./read.mjs";
+    import { planChanges, read } from "./read.mjs";
     import { write } from "./write.mjs";
     export default api((ctx,path,body) => {
       if (${accountsOnly === true}) {
         check(path === "pull_changes" && body.tables?.length === 1 && body.tables[0] === "accounts" && !body.include_history,403);
       }
+      if (path === "push_and_pull") return write(ctx,"push_batch",body,planChanges(ctx,body));
       return ["reserve_ids","reserve_id_blocks","push_batch"].includes(path) ? write(ctx,path,body) : read(ctx,path,body);
     }, ${accountsOnly === true});
   `, verify);

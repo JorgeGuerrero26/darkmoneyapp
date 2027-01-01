@@ -21,7 +21,17 @@ import {
 } from "./movement-store";
 import { MIRRORED_TABLES, DIRECT_MIRRORED_TABLES, WRITABLE_RESOURCE_TABLES, isMirroredTable, migrate, type MirroredTable } from "./schema";
 import type { SqlDriver, SqlExecutor } from "./sql-driver";
-import type { PullCursor, PushOp, PushResult, SyncChange, SyncReport, SyncTransport } from "./sync-types";
+import type { PullCursor, PullResponse, PushOp, PushResult, SyncChange, SyncReport, SyncTransport } from "./sync-types";
+
+// Solo vale para la primera página del mismo ciclo. Nunca se guarda entre sesiones.
+type AttachedRead = { cursors: Record<string, PullCursor>; response: PullResponse };
+
+function scopedRead(changes: PullResponse, workspaceId: number): boolean {
+  const valid = (rows: ServerRow[] | undefined) => Array.isArray(rows) &&
+    rows.every(row => row?.workspace_id === workspaceId && Number.isSafeInteger(row.id) && row.id > 0);
+  return DIRECT_MIRRORED_TABLES.every(table => valid(changes.tables?.[table]?.rows)) &&
+    (!changes.subscription_history || valid(changes.subscription_history.rows));
+}
 
 const PULL_PAGE_LIMIT = 1000;
 const PUSH_BATCH_LIMIT = 100;
@@ -152,13 +162,14 @@ export class SyncEngine {
       error: null,
     };
     try {
+      let attached: AttachedRead | undefined;
       try {
-        await this.push(workspaceId, report);
+        attached = await this.push(workspaceId, report, forceReconcile);
       } catch (error) {
         // Un fallo al enviar no impide intentar traer cambios; el error se informa al final.
         report.error = error instanceof Error ? error.message : String(error);
       }
-      const history = await this.pull(workspaceId, report, forceReconcile);
+      const history = await this.pull(workspaceId, report, forceReconcile, attached);
       if (history) await this.pullSubscriptionHistory(workspaceId, report, history);
       await this.reconcileDeletions(workspaceId, report, forceReconcile);
       // Pending rows already own their IDs. Replenishing unused IDs is background
@@ -229,7 +240,8 @@ export class SyncEngine {
 
   // ─── Envío ──────────────────────────────────────────────────────────────────────────────────
 
-  private async push(workspaceId: number, report: SyncReport): Promise<void> {
+  private async push(workspaceId: number, report: SyncReport, force: boolean): Promise<AttachedRead | undefined> {
+    let attached: AttachedRead | undefined;
     // Varios lotes seguidos hasta vaciar lo enviable. Cada operación solo se envía una vez por
     // ciclo (las que fallan por red quedan con espera y no vuelven a salir hasta que toque).
     for (let guard = 0; guard < 50; guard++) {
@@ -249,7 +261,9 @@ export class SyncEngine {
         keys.forEach((key) => seen.add(key));
         for (const member of members) { ops.push(member); taken.add(member.opId); }
       }
-      if (ops.length === 0) return;
+      if (ops.length === 0) return attached;
+      // Otro envío posterior invalida la lectura devuelta con el anterior.
+      attached = undefined;
       await markSending(
         this.db,
         ops.map((op) => op.opId),
@@ -267,7 +281,24 @@ export class SyncEngine {
 
       let results: PushResult[];
       try {
-        results = await this.transport.pushBatch(request);
+        const [first] = request;
+        if (this.transport.pushMovementAndPull && report.hydrated && !force && !this.transport.historyVersions &&
+            request.length === 1 && !first.group_id && first.table === "movements" && first.kind === "insert") {
+          const cursors = await this.loadCursors(workspaceId);
+          const reply = await this.transport.pushMovementAndPull(first, cursors, DIRECT_MIRRORED_TABLES, PULL_PAGE_LIMIT);
+          results = reply.results;
+          const [receipt] = results;
+          if (results.length !== 1 || receipt.op_id !== first.op_id ||
+              (receipt.row && receipt.row.workspace_id !== workspaceId) ||
+              (receipt.status === "applied" && receipt.row?.id !== first.row_id)) {
+            throw new Error("La confirmación no corresponde al movimiento pendiente.");
+          }
+          if (receipt.status === "applied" && reply.changes && scopedRead(reply.changes, workspaceId)) {
+            attached = { cursors, response: reply.changes };
+          }
+        } else {
+          results = await this.transport.pushBatch(request);
+        }
       } catch (error) {
         // El lote entero no llegó a resolverse: nada se pierde, todo vuelve a la cola con espera.
         await releaseOps(
@@ -451,7 +482,7 @@ export class SyncEngine {
     return cursors;
   }
 
-  private async pull(workspaceId: number, report: SyncReport, force: boolean): Promise<HistoryRead | null> {
+  private async pull(workspaceId: number, report: SyncReport, force: boolean, attached?: AttachedRead): Promise<HistoryRead | null> {
     const changed = new Set<string>();
     let complete = false;
     let history: HistoryRead | null = {};
@@ -463,9 +494,13 @@ export class SyncEngine {
         !report.rejected && !report.error && !report.retried && cursors.subscription_occurrences.since;
       const proof = eligible ? await readHistoryToken(this.db,workspaceId,this.now()) : null;
       const sent = proof && !await countOutbox(this.db,workspaceId) ? proof : null;
-      const response = sent
+      // Una reparación o una operación rechazada pueden haber cambiado los cursores.
+      const initial = attached && page === 0 && !report.rejected && !report.retried &&
+        MIRRORED_TABLES.every(table => cursors[table].since === attached.cursors[table].since &&
+          cursors[table].after_id === attached.cursors[table].after_id) ? attached.response : undefined;
+      const response = initial ?? (sent
         ? await this.transport.pullChanges(workspaceId, cursors, pending, PULL_PAGE_LIMIT, sent)
-        : await this.transport.pullChanges(workspaceId, cursors, pending, PULL_PAGE_LIMIT);
+        : await this.transport.pullChanges(workspaceId, cursors, pending, PULL_PAGE_LIMIT));
       const more: typeof pending = [];
 
       await this.db.transaction(async (tx) => {

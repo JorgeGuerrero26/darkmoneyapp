@@ -137,7 +137,7 @@ async function writeState({ sql, ws, uid }, ops) {
 
 // Fast path only for a standalone movement. Use the same field codec and receipt
 // format as commit(). Invalid envelopes still go through its authorized error path.
-async function insertMovement(ctx, op) {
+async function insertMovement(ctx, op, plan) {
   const { sql, ws, uid, db } = ctx;
   const fields = {};
   if (!id(op.row_id) || !object(op.fields) || op.base_updated_at != null) return null;
@@ -154,7 +154,7 @@ async function insertMovement(ctx, op) {
     WHERE user_id=? AND workspace_id=? AND op_id=?)`;
   const args = [ws, uid, uid, ws, op.op_id];
   try {
-    const [prior, , , saved] = await db.batch([
+    const [prior, , , saved, ...pages] = await db.batch([
       sql(`SELECT o.signature,o.result FROM workspace_members m
         LEFT JOIN sync_applied_ops o ON o.workspace_id=m.workspace_id AND o.user_id=m.user_id AND o.op_id=?
         WHERE m.workspace_id=? AND m.user_id=? AND m.role IN ${writerRoles}`, op.op_id, ws, uid),
@@ -174,18 +174,19 @@ async function insertMovement(ctx, op) {
         SELECT ?,?,?,?,(SELECT json_set(?,'$.row',json_object(${projection}))
           FROM movements WHERE id=? AND workspace_id=?) WHERE ${fresh} RETURNING result`,
         uid, ws, op.op_id, digest, result, op.row_id, ws, ...args),
+      ...(plan?.statements ?? []),
     ]);
     const previous = prior.results[0];
     check(previous,403);
-    if (previous.signature != null) {
-      return previous.signature === digest ? [decode(previous,true)] : failure([op],"invalid_op");
-    }
-    return [decode(saved.results[0],false)];
+    if (previous.signature != null && previous.signature !== digest) return { results:failure([op],"invalid_op") };
+    const replay = previous.signature != null;
+    const results = [decode(replay ? previous : saved.results[0], replay)];
+    return { results, changes:plan?.finish(pages) };
   } catch (err) {
     // A different operation may refer to the same client key. After rollback,
     // the general path compares every financial field and records an exact noop.
     if (/UNIQUE/.test(String(err)) && fields.client_dedupe_key != null) return null;
-    return constraintFailure([op], err);
+    return { results:constraintFailure([op], err) };
   }
 }
 
@@ -348,7 +349,7 @@ async function commit(ctx, ops, attempt = 0) {
   }
 }
 
-export async function write(ctx, path, body) {
+export async function write(ctx, path, body, plan) {
   if (path !== "push_batch") await member(ctx, true);
   if (path === "reserve_id_blocks") return reserveBlocks(ctx, body.counts);
   if (path === "reserve_ids") {
@@ -364,9 +365,15 @@ export async function write(ctx, path, body) {
     check(false);
   }
   const [op] = ops;
-  if (ops.length === 1 && op.group_id == null && op.table === "movements" && op.kind === "insert") {
-    const saved = await insertMovement(ctx,op);
-    if (saved) return saved;
+  const standalone = ops.length === 1 && op.group_id == null && op.table === "movements" && op.kind === "insert";
+  if (plan) check(standalone);
+  if (standalone) {
+    const saved = await insertMovement(ctx,op,plan);
+    if (saved) return plan ? saved : saved.results;
+    // Key collisions and malformed fields use the standard authorized path.
+    // An absent delta means the client has to pull separately.
+    const results = await commit(ctx,ops);
+    return plan ? { results } : results;
   }
   const groups = new Map();
   for (const op of ops) {

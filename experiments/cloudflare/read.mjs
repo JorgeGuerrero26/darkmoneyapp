@@ -69,6 +69,20 @@ export async function read(ctx, path, body) {
     const page = historyPage(results, base, limit, floor);
     return { ...page, server_time };
   }
+  const plan = planRead(ctx,body,live,floor,server_time);
+  return plan.finish(await ctx.db.batch(plan.statements));
+}
+
+// Build parameterized statements before executing a write. Invalid cursors must
+// never turn a valid insert into an ambiguous response after the commit.
+export function planChanges(ctx,body) {
+  check(body.include_history === true && object(body.cursors) && id(body.limit) && body.limit <= 1000);
+  const time = Date.now();
+  return planRead(ctx,body,false,utc(new Date(time-120000).toISOString()),utc(new Date(time).toISOString()));
+}
+
+function planRead(ctx,body,live,floor,server_time) {
+  const { limit, cursors = {} } = body;
   const names = body.tables;
   check(Array.isArray(names) && names.length > 0 && names.length <= direct.length);
   check(new Set(names).size === names.length && names.every(t => direct.includes(t)));
@@ -96,17 +110,19 @@ export async function read(ctx, path, body) {
     statements.push(ctx.sql(`SELECT t.* FROM ${scope}
       AND (t.updated_at,t.id)>(?,?) ORDER BY t.updated_at,t.id LIMIT ?`, ...params, since, after, limit + 1));
   }
-  const results = await ctx.db.batch(statements);
-  check(results[0].results.length, 403);
-  for (const [i,table] of names.entries()) {
-    const page = results[offset + i].results;
-    tables[table] = live ? page.map(r => r.id) : changePage(table, page, bases[table], limit, floor);
+  function finish(results) {
+    check(results[0].results.length, 403);
+    for (const [i,table] of names.entries()) {
+      const page = results[offset + i].results;
+      tables[table] = live ? page.map(r => r.id) : changePage(table, page, bases[table], limit, floor);
+    }
+    if (live) return tables;
+    const response = { server_time, tables };
+    // SyncEngine consumes the first history page only after the last direct page.
+    if (history && !Object.values(tables).some(page => page.has_more)) {
+      response.subscription_history = { ...historyPage(results, history, limit, floor), server_time };
+    }
+    return response;
   }
-  if (live) return tables;
-  const response = { server_time, tables };
-  // SyncEngine consumes the first history page only after the last direct page.
-  if (history && !Object.values(tables).some(page => page.has_more)) {
-    response.subscription_history = { ...historyPage(results, history, limit, floor), server_time };
-  }
-  return response;
+  return { statements, finish };
 }

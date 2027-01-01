@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import test from "node:test";
+import "tsx/cjs";
+import { server } from "../server.mjs";
+import { httpTransport } from "./http-control.mjs";
+
+const require = createRequire(import.meta.url);
+const { SyncEngine } = require("../../../lib/offline/sync-engine.ts");
+const { createTestDriver } = require("../../../lib/offline/__tests__/helpers/node-sqlite-driver.ts");
+const { createMovementLocal, updateMovementLocal } = require("../../../lib/offline/movement-writes.ts");
+const { computeAccountBalances } = require("../../../lib/offline/movement-store.ts");
+const { countOutbox } = require("../../../lib/offline/outbox.ts");
+
+const fields = { source_account_id:1, source_amount:1.23, movement_type:"expense",
+  status:"posted", occurred_at:"2026-01-01T00:00:00Z" };
+
+async function setup(t) {
+  const userId = randomUUID(), auth = "Bearer " + randomUUID();
+  const d = await server({verify: h => h === auth ? userId : null});
+  t.after(d.close);
+  await d.addMember(1,userId);
+  await d.db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'private')").run();
+  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true});
+  const db = createTestDriver();
+  t.after(() => db.close());
+  const save = key => createMovementLocal(db,{workspaceId:1,userId,fields:{...fields,client_dedupe_key:key}});
+  const paths = () => d.metrics.splice(0).map(m=>m.path);
+  const check = async (n, amount) => {
+    const actual = (await d.db.prepare("SELECT id,source_amount FROM movements WHERE workspace_id=1 ORDER BY id").all()).results;
+    const local = await db.all("SELECT id,source_cents FROM movements ORDER BY id");
+    assert.equal(actual.length,n);
+    assert.deepEqual(actual.map(r=>[r.id,r.source_amount]),local.map(r=>[r.id,(r.source_cents/100).toFixed(2)]));
+    assert.equal((await computeAccountBalances(db,1))[0].currentBalance,amount);
+    assert.equal(await countOutbox(db),0);
+  };
+  return { d, tx, db, userId, save, paths, check };
+}
+
+test("lost combined response replays a receipt and refreshes the current history", async t => {
+  const { d, tx, db, save, paths, check } = await setup(t);
+  let now = Date.now(), attempts = 0;
+  const engine = new SyncEngine({db,now:()=>now,transport:{...tx, async pushMovementAndPull(...args) {
+    const reply = await tx.pushMovementAndPull(...args);
+    assert.equal(d.metrics.at(-1).dbCalls,1);
+    if (++attempts === 1) throw Error("Network request failed");
+    assert.equal(reply.results[0].replayed,true);
+    return reply;
+  }}});
+  assert.equal((await engine.syncNow(1)).error,null);
+  await save("once");
+  const lost = await engine.syncNow(1);
+  assert.equal(lost.retried,1);
+  assert.equal(await countOutbox(db),1);
+  await d.db.prepare(`INSERT INTO subscriptions(workspace_id,name,amount,frequency,next_due_date)
+    VALUES(1,'one','1.98','monthly','2026-01-01'),(2,'other','99.99','monthly','2026-01-01')`).run();
+  await d.db.prepare(`INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
+    VALUES(1,'2026-01-01','1.98'),(2,'2026-01-01','99.99')`).run();
+  paths();
+  now += 60000;
+  const retry = await engine.syncNow(1);
+  assert.equal(retry.error,null);
+  assert.equal(retry.applied,1);
+  assert.deepEqual(paths(),["push_and_pull"]);
+  assert.equal((await db.get("SELECT sum(money_cents) n FROM subscription_occurrences")).n,198);
+  assert.equal((await d.db.prepare("SELECT version FROM revisions WHERE ws=1").first()).version,1);
+  await check(1,-1.23);
+});
+
+test("missing delta, changed cursor, following edit and forced repair take the normal path", async t => {
+  const { db, userId, tx, save, paths, check } = await setup(t);
+  let condition = "";
+  const engine = new SyncEngine({db,transport:{...tx,async pushMovementAndPull(...args) {
+    const reply = await tx.pushMovementAndPull(...args);
+    if (condition === "missing") return {results:reply.results};
+    if (condition === "foreign") reply.changes.tables.accounts.rows.push({ id:501,workspace_id:2 });
+    if (condition === "cursor") await db.run("DELETE FROM sync_cursors WHERE table_name='accounts'");
+    if (condition === "edit") {
+      await updateMovementLocal(db,{workspaceId:1,userId,id:args[0].row_id,fields:{source_amount:1.30}});
+    }
+    return reply;
+  }}});
+  assert.equal((await engine.syncNow(1)).error,null);
+  paths();
+  for (condition of ["missing","cursor","foreign","edit","forced"]) {
+    await save(condition);
+    const report = await engine.syncNow(1,{forceReconcile:condition === "forced"});
+    assert.equal(report.error,null);
+    assert.equal(report.applied,condition === "edit" ? 2 : 1);
+    const calls = paths();
+    assert.equal(calls[0],condition === "forced" ? "push_batch" : "push_and_pull");
+    assert.ok(calls.includes("pull_changes"));
+    if (condition === "edit") assert.ok(calls.includes("push_batch"));
+  }
+  assert.equal(await db.get("select id from accounts where workspace_id=2"),null);
+  await check(5,-6.22);
+});
+
+test("the combined endpoint rejects invalid cursors, non-inserts, foreign scopes and revoked users without writing", async t => {
+  const { d, tx, userId } = await setup(t);
+  const op = { workspace_id:1, op_id:randomUUID(), kind:"insert", row_id:11, table:"movements", fields };
+  const send = (input,cursors={}) => tx.pushMovementAndPull(input,cursors,["movements"],10);
+  await assert.rejects(send(op,{movements:{since:"invalid"}}),/400/);
+  await assert.rejects(send({...op,kind:"delete"}),/400/);
+  await assert.rejects(send({...op,workspace_id:2}),/403/);
+  await d.db.prepare("DELETE FROM workspace_members WHERE user_id=?").bind(userId).run();
+  await assert.rejects(send(op),/403/);
+  for (const table of ["movements","revisions","sync_applied_ops"]) {
+    assert.equal((await d.db.prepare("SELECT count(*) n FROM " + table).first()).n,0);
+  }
+});
+
+test("a mismatched receipt leaves the local movement pending until a verified replay", async t => {
+  const { db, tx, save, check } = await setup(t);
+  let now = Date.now(), corrupt = true;
+  const engine = new SyncEngine({db,now:()=>now,transport:{...tx,async pushMovementAndPull(...args) {
+    const reply = await tx.pushMovementAndPull(...args);
+    if (corrupt) reply.results[0].row.workspace_id = 2;
+    return reply;
+  }}});
+  assert.equal((await engine.syncNow(1)).error,null);
+  await save("replay");
+  const first = await engine.syncNow(1);
+  assert.equal(first.retried,1);
+  assert.equal(await countOutbox(db),1);
+  assert.equal(await db.get("select id from movements where workspace_id=2"),null);
+  corrupt = false;
+  now += 60000;
+  assert.equal((await engine.syncNow(1)).applied,1);
+  await check(1,-1.23);
+});

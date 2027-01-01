@@ -23,6 +23,8 @@ test("paired HTTP sample with grouped reservations on both engines", t => measur
 
 test("paired HTTP sample with joined history and grouped IDs on both engines", t => measure(t,true,true,true));
 
+test("paired HTTP sample with attached changes on both engines", t => measure(t,true,true,true,true));
+
 // The calls are sequential. Reject changes in the cycle
 // before attributing its remaining wall time to work outside the HTTP transport.
 function recordConfirmation(measurements, calls, confirmationPaths) {
@@ -37,8 +39,8 @@ function recordConfirmation(measurements, calls, confirmationPaths) {
   (measurements.outsideHttp ??= []).push(remaining);
 }
 
-async function measure(t,http,grouped = false,joined = false) {
-  const confirmationPaths = ["push_batch","pull_changes"];
+async function measure(t,http,grouped = false,joined = false,attached = false) {
+  const confirmationPaths = attached ? ["push_and_pull"] : ["push_batch","pull_changes"];
   if (!joined) confirmationPaths.push("pull_subscription_occurrences");
   const pg = await createTestServer();
   t.after(pg.close);
@@ -74,7 +76,7 @@ async function measure(t,http,grouped = false,joined = false) {
     await lab.addMember(1,userId);
     const metrics = lab === pg ? pgMetrics : d.metrics;
     const transport = http
-      ? httpTransport(lab === pg ? localPG : d.origin,authorization,metrics,{includeHistory:joined || undefined})
+      ? httpTransport(lab === pg ? localPG : d.origin,authorization,metrics,{includeHistory:joined || undefined,attached})
       : lab.transportFor(userId);
     if (!grouped) delete transport.reserveIdBlocks;
     const db = createTestDriver();
@@ -124,7 +126,7 @@ async function measure(t,http,grouped = false,joined = false) {
   }
   for (const client of clients) {
     assert.equal((await computeAccountBalances(client.db,1))[0].currentBalance,800);
-    const summary = { backend:client.backend, grouped, joined, n:N, errors:client.errors, retries:client.retries };
+    const summary = { backend:client.backend, grouped, joined, attached, n:N, errors:client.errors, retries:client.retries };
     for (const [name,x] of Object.entries(client.measurements)) {
       assert.equal(x.length,N,name);
       x.sort((a,b) => a-b);
@@ -170,6 +172,8 @@ async function measure(t,http,grouped = false,joined = false) {
   const paths = report("D1",d.metrics,["dbCalls","queries","read","written","sent","received"]);
   if (http) assert.deepEqual(report("PG",pgMetrics,["sent","received"]),paths);
   assert.equal(paths.pull_subscription_occurrences,joined ? N : 4*N);
+  assert.equal(paths.push_and_pull ?? 0, attached ? N : 0);
+  assert.equal(paths.pull_changes,attached ? 3*N : 4*N);
   assert.equal(paths.reserve_ids ?? 0,grouped ? 0 : N * 14);
   assert.equal(paths.reserve_id_blocks ?? 0,grouped ? N : 0);
 }

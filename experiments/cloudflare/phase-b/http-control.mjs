@@ -1,5 +1,5 @@
 // Both adapters receive the same POST body and Bearer credential from Node fetch.
-// Only the six synthetic sync calls can reach the local PostgreSQL control.
+// Only the listed synthetic sync calls can reach the local PostgreSQL control.
 import { createServer } from "node:http";
 import { once } from "node:events";
 
@@ -14,6 +14,14 @@ export async function pgListener(t,tx,authorization) {
     ["/reserve_id_blocks", b => tx.reserveIdBlocks(b.ws,b.counts)],
     ["/push_batch", b => tx.pushBatch(b.ops)],
   ]);
+  // Same HTTP trip as the Worker, but two successive PostgreSQL calls, not one transaction.
+  if (tx.pullWithHistory) methods.set("/push_and_pull", async b => {
+    if (!b.include_history || b.ops?.length !== 1 || b.ops[0].workspace_id !== b.ws ||
+        b.ops[0].table !== "movements" || b.ops[0].kind !== "insert" || b.ops[0].group_id != null) throw Error("invalid");
+    const results = await tx.pushBatch(b.ops);
+    const changes = await tx.pullWithHistory(b.ws,b.cursors,b.tables,b.limit);
+    return { results, changes };
+  });
   const listener = createServer(async (req,res) => {
     res.setHeader("Cache-Control","private, no-store");
     res.setHeader("Content-Type","application/json");
@@ -41,7 +49,7 @@ export async function pgListener(t,tx,authorization) {
   return "http://127.0.0.1:" + listener.address().port;
 }
 
-export function httpTransport(origin,authorization,metrics,{ includeHistory } = {}) {
+export function httpTransport(origin,authorization,metrics,{ includeHistory, attached } = {}) {
   const url = new URL(origin);
   if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw Error("local only");
   async function call(path,args) {
@@ -64,5 +72,7 @@ export function httpTransport(origin,authorization,metrics,{ includeHistory } = 
     reserveIds:(ws,table,count) => call("reserve_ids",{ws,table,count}),
     reserveIdBlocks:(ws,counts) => call("reserve_id_blocks",{ws,counts}),
     pushBatch:ops => call("push_batch",{ws:ops[0]?.workspace_id,ops}),
+    ...(attached ? { pushMovementAndPull:(op,cursors,tables,limit) =>
+      call("push_and_pull",{ws:op.workspace_id,ops:[op],cursors,tables,limit,include_history:true}) } : {}),
   };
 }
