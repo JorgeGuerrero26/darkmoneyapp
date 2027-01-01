@@ -24,7 +24,16 @@ export function normalizeIso(value: unknown): string {
 const MOVEMENTS_PER_INSERT = 32;
 const movementValues = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
-export async function upsertMovementRows(db: SqlExecutor, rows: ServerRow[]): Promise<void> {
+export function upsertMovementRows(db: SqlExecutor, rows: ServerRow[]): Promise<void> {
+  return writeMovementRows(db, rows, "insert or replace");
+}
+
+/** Un alta local nunca puede sustituir una fila previa si la reserva de IDs es incoherente. */
+export function insertMovementRow(db: SqlExecutor, row: ServerRow): Promise<void> {
+  return writeMovementRows(db, [row], "insert");
+}
+
+async function writeMovementRows(db: SqlExecutor, rows: ServerRow[], command: "insert" | "insert or replace"): Promise<void> {
   for (let start = 0; start < rows.length; start += MOVEMENTS_PER_INSERT) {
     const chunk = rows.slice(start, start + MOVEMENTS_PER_INSERT);
     const params: SqlParam[] = [];
@@ -49,7 +58,7 @@ export async function upsertMovementRows(db: SqlExecutor, rows: ServerRow[]): Pr
       );
     }
     await db.run(
-      `insert or replace into movements
+      `${command} into movements
        (id, workspace_id, movement_type, status, occurred_at, description, description_lc,
         source_account_id, destination_account_id, category_id, counterparty_id,
         source_cents, destination_cents, updated_at, data)

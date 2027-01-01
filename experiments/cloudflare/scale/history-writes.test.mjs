@@ -64,6 +64,7 @@ test("edit, void and delete with 10k income and 10k subscription occurrences", a
       assert.equal(plan.some(row => row.detail.includes(table + "_movement_idx")), mode === "indexed");
     }
     await assert.rejects(runtime.deleteMovement(1, 1503), /Necesitas internet/);
+    await assert.rejects(runtime.updateMovement(1, 1504, { sourceAmount: 1.25 }), /Necesitas internet/);
     for (let i = 0; i < 50; i++) {
       const n = block*150 + i*3;
       const actions = {

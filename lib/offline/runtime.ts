@@ -8,14 +8,13 @@ import {
   computeAccountBalances,
   dashboardRowsInRange,
   getMovementRecord,
-  getServerShapedRow,
   listMovementRecords,
   type LocalAccountBalance,
   type LocalMovementPage,
 } from "./movement-store";
 import { createMovementLocal, deleteMovementLocal, updateMovementLocal } from "./movement-writes";
 import { countInbox, countOutbox, listInbox, resolveInbox, type InboxEntry } from "./outbox";
-import type { SqlDriver } from "./sql-driver";
+import type { SqlDriver, SqlExecutor } from "./sql-driver";
 import { SyncEngine } from "./sync-engine";
 import type { SyncReport, SyncTransport } from "./sync-types";
 import { listRowsLocal } from "./resource-store";
@@ -776,7 +775,7 @@ export class OfflineRuntime {
 
   async updateMovement(workspaceId: number, id: number, input: MovementUpdateInput): Promise<boolean> {
     if (!this.canReadLocal(workspaceId) || !this.userId) return false;
-    if (await this.isCompoundMovement(id) || input.movementType === "subscription_payment") {
+    if (input.movementType === "subscription_payment") {
       this.assertCompoundOnline();
       return false;
     }
@@ -785,6 +784,7 @@ export class OfflineRuntime {
       userId: this.userId,
       id,
       fields: movementUpdateToFields(input),
+      canWrite: (tx, current) => this.canWriteMovement(tx, current),
       nowIso: new Date(this.now()).toISOString(),
     });
     if (!row) return false;
@@ -798,11 +798,8 @@ export class OfflineRuntime {
 
   async deleteMovement(workspaceId: number, id: number): Promise<boolean> {
     if (!this.canReadLocal(workspaceId)) return false;
-    if (await this.isCompoundMovement(id)) {
-      this.assertCompoundOnline();
-      return false;
-    }
     const done = await deleteMovementLocal(this.requireDb(), {
+      canWrite: (tx, current) => this.canWriteMovement(tx, current),
       workspaceId,
       id,
       nowIso: new Date(this.now()).toISOString(),
@@ -812,16 +809,24 @@ export class OfflineRuntime {
     return true;
   }
 
-  private async isCompoundMovement(id: number): Promise<boolean> {
-    const db = this.requireDb();
-    const row = await getServerShapedRow(db, "movements", id);
-    if (!row) return false;
+  private async canWriteMovement(tx: SqlExecutor, row: ServerRow): Promise<boolean> {
     const metadata = row.metadata as Record<string, unknown> | null;
-    if (row.subscription_id != null || row.movement_type === "subscription_payment" || metadata?.recurring_income_confirmed_arrival) return true;
-    // El movimiento de un pago de deuda va ligado a su evento: editarlo o borrarlo solo aquí los desincronizaría.
-    if (row.movement_type === "obligation_payment" || row.obligation_id != null || metadata?.obligation_event_id != null) return true;
-    // Un movimiento antiguo puede estar vinculado al historial sin llevar el metadata nuevo.
-    return Boolean(await db.get("select 1 from recurring_income_occurrences where json_extract(data, '$.movement_id') = ? limit 1", [id]));
+    // Un pago o un ingreso vinculado necesita actualizar también su historial.
+    const compound = row.subscription_id != null || row.movement_type === "subscription_payment"
+      || metadata?.recurring_income_confirmed_arrival || row.movement_type === "obligation_payment"
+      || row.obligation_id != null || metadata?.obligation_event_id != null;
+    // Un movimiento antiguo puede tener el vínculo solo en el historial.
+    if (compound || await tx.get(
+      `select 1 from recurring_income_occurrences where json_extract(data, '$.movement_id') = ? and workspace_id = ?
+       union all
+       select 1 from subscription_occurrences where json_extract(data, '$.movement_id') = ? and workspace_id = ?
+       limit 1`,
+      [row.id, row.workspace_id, row.id, row.workspace_id],
+    )) {
+      this.assertCompoundOnline();
+      return false;
+    }
+    return true;
   }
 
   private async afterWrite(table: string = "movements") {

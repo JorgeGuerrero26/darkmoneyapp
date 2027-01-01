@@ -1,6 +1,6 @@
 import { enqueueOp, inTransaction, type LocalGroup } from "./outbox";
 import { takePoolId } from "./id-pool";
-import { getServerShapedRow, upsertMovementRows, deleteMirrorRows, type ServerRow } from "./movement-store";
+import { getServerShapedRow, insertMovementRow, upsertMovementRows, deleteMirrorRows, type ServerRow } from "./movement-store";
 import type { SqlDriver, SqlExecutor } from "./sql-driver";
 
 const TABLE = "movements";
@@ -46,7 +46,7 @@ export async function createMovementLocal(db: SqlDriver | SqlExecutor, input: Cr
       created_at: now,
       updated_at: now,
     } as ServerRow;
-    await upsertMovementRows(tx, [row]);
+    await insertMovementRow(tx, row);
     await enqueueOp(tx, {
       table: TABLE,
       kind: "insert",
@@ -60,10 +60,22 @@ export async function createMovementLocal(db: SqlDriver | SqlExecutor, input: Cr
   });
 }
 
-export type UpdateLocalInput = {
+type MovementTarget = {
   workspaceId: number;
-  userId: string;
   id: number;
+  /** El motor comprueba los vínculos en la misma transacción que la escritura. */
+  canWrite?: (tx: SqlExecutor, row: ServerRow) => Promise<boolean>;
+};
+
+async function readTarget(tx: SqlExecutor, input: MovementTarget): Promise<ServerRow | null> {
+  const row = await getServerShapedRow(tx, TABLE, input.id);
+  if (!row || row.workspace_id !== input.workspaceId) return null;
+  if (input.canWrite && !(await input.canWrite(tx, row))) return null;
+  return row;
+}
+
+export type UpdateLocalInput = MovementTarget & {
+  userId: string;
   fields: Record<string, unknown>;
   nowIso?: string;
   group?: LocalGroup;
@@ -73,8 +85,8 @@ export type UpdateLocalInput = {
 export async function updateMovementLocal(db: SqlDriver | SqlExecutor, input: UpdateLocalInput): Promise<ServerRow | null> {
   const now = input.nowIso ?? new Date().toISOString();
   return inTransaction(db, async (tx) => {
-    const current = await getServerShapedRow(tx, TABLE, input.id);
-    if (!current) return null;
+    const current = await readTarget(tx, input);
+    if (!current || "id" in input.fields || "workspace_id" in input.fields) return null;
     // `updated_at` del espejo sigue siendo el que conoce el servidor: es la base del conflicto.
     const next = { ...current, ...input.fields, updated_by_user_id: input.userId } as ServerRow;
     await upsertMovementRows(tx, [next]);
@@ -92,13 +104,13 @@ export async function updateMovementLocal(db: SqlDriver | SqlExecutor, input: Up
   });
 }
 
-export type DeleteLocalInput = { workspaceId: number; id: number; nowIso?: string };
+export type DeleteLocalInput = MovementTarget & { nowIso?: string };
 
 /** Borrado local: la fila desaparece de las listas al instante; el servidor se entera en el siguiente envío. */
 export async function deleteMovementLocal(db: SqlDriver, input: DeleteLocalInput): Promise<boolean> {
   const now = input.nowIso ?? new Date().toISOString();
   return db.transaction(async (tx) => {
-    const current = await getServerShapedRow(tx, TABLE, input.id);
+    const current = await readTarget(tx, input);
     if (!current) return false;
     await deleteMirrorRows(tx, TABLE, [input.id]);
     await enqueueOp(tx, {

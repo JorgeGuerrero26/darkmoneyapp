@@ -1,3 +1,5 @@
+import { createMovementLocal, updateMovementLocal } from "../movement-writes";
+import { addPoolIds, poolSize } from "../id-pool";
 import { createTestDriver } from "./helpers/node-sqlite-driver";
 import { migrate } from "../schema";
 import { localDashboardMovements, selectLocalDashboardRows, toDashboardDayRow, toDashboardMovementRow } from "../../../features/dashboard/lib/localDashboardMovements";
@@ -89,5 +91,24 @@ it("filters the local dashboard by the exact interval and preserves the daily an
       { category_id:7, total:1, last:rows[4].occurred_at },
       { category_id:8, total:4, last:rows[3].occurred_at },
     ]);
+  } finally { await db.close(); }
+});
+
+it("un ID reservado ya ocupado no reemplaza otra fila ni consume el ID al fallar", async () => {
+  const db = createTestDriver();
+  try {
+    await migrate(db);
+    await upsertMovementRows(db, [row(7), row(8)]);
+    await addPoolIds(db, 2, "movements", [7]);
+    const before = await db.all("select * from movements order by id");
+    await expect(createMovementLocal(db, {
+      workspaceId: 2, userId: "u2", fields: { occurred_at: stamp, movement_type: "expense", status: "posted" },
+    })).rejects.toThrow(/unique/i);
+    expect(await poolSize(db, 2, "movements")).toBe(1);
+    for (const fields of [{ id: 8 }, { workspace_id: 2 }]) {
+      await expect(updateMovementLocal(db, { workspaceId: 1, userId: "u1", id: 7, fields })).resolves.toBeNull();
+    }
+    expect(await db.all("select * from movements order by id")).toEqual(before);
+    expect(await countOutbox(db)).toBe(0);
   } finally { await db.close(); }
 });

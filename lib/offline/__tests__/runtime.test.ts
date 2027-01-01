@@ -126,6 +126,33 @@ describe("OfflineRuntime", () => {
     await runtime.configure({ enabled: false, userId: "u1", workspaceId: WS });
   });
 
+  it("no toca otro espacio ni separa un pago antiguo de su historial al editar, anular o borrar", async () => {
+    const { runtime, drivers } = setup();
+    await runtime.configure({ enabled: true, userId: "u1", workspaceId: WS });
+    await settle();
+    runtime.setOnline(false);
+    const db = drivers.u1;
+    const stamp = "2026-10-12T15:00:00Z";
+    const row = { updated_at: stamp, occurred_at: stamp, movement_type: "expense", status: "posted", source_amount: 12.34 };
+    await upsertMovementRows(db, [
+      { ...row, id: 80, workspace_id: 2 }, { ...row, id: 81, workspace_id: WS }, { ...row, id: 82, workspace_id: WS },
+    ]);
+    await upsertMirrorRows(db, "subscription_occurrences", [{ id: 7, workspace_id: WS, movement_id: 81, updated_at: stamp }]);
+    await upsertMirrorRows(db, "recurring_income_occurrences", [{ id: 9, workspace_id: WS, movement_id: 82, updated_at: stamp }]);
+    const before = await db.all("select * from movements order by id");
+    expect(await runtime.updateMovement(WS, 80, { sourceAmount: 10 })).toBe(false);
+    expect(await runtime.voidMovement(WS, 80)).toBe(false);
+    expect(await runtime.deleteMovement(WS, 80)).toBe(false);
+    for (const id of [81, 82]) {
+      await expect(runtime.updateMovement(WS, id, { sourceAmount: 10 })).rejects.toThrow("Necesitas internet");
+      await expect(runtime.voidMovement(WS, id)).rejects.toThrow("Necesitas internet");
+      await expect(runtime.deleteMovement(WS, id)).rejects.toThrow("Necesitas internet");
+    }
+    expect(await db.all("select * from movements order by id")).toEqual(before);
+    expect(await db.all("select * from outbox")).toEqual([]);
+    await runtime.configure({ enabled: false, userId: null, workspaceId: null });
+  });
+
   it("lee recursos solo tras hidratar su tabla y nunca inventa un historial no descargado", async () => {
     const { runtime } = setup();
     await runtime.configure({ enabled: true, userId: "u1", workspaceId: WS });
