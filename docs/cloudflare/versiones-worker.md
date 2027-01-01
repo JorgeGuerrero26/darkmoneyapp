@@ -4,6 +4,8 @@
 
 **Mantener PostgreSQL como único escritor.** La [comparación anterior](confirmacion-worker.md) usaba la lista completa de pagos en ambos servicios. Con las versiones activas en los dos, la ventaja del p95 de D1 se redujo al 25,8 % en la primera serie grande. Frente a 20,013 ms se requería un máximo de 14,009 ms. D1 tardó 14,856 ms. El guardado local también fue 0,025 ms más lento en ese cliente. En el caso pequeño ganó PostgreSQL. Aún no se demuestra el 30 % acordado sin empeorar el guardado y los errores.
 
+El [ensayo posterior con cambios parciales](cambios-pagos.md) mide el caso que seguía devolviendo la lista de identificadores tras editar o eliminar pagos. Incluye la nueva comparación en ambos motores y la comprobación del plan de consulta de PostgreSQL.
+
 ## Qué cambió
 
 - PostgreSQL utiliza las [funciones y disparadores del piloto anterior](historial-suscripciones.md). El control con historial completo usa `pull_changes_delta` y la variante con versiones usa `pull_changes_with_history`. No se añadió ninguna migración a Supabase.

@@ -57,6 +57,14 @@ node --test experiments/cloudflare/scale/worker-ledger.test.mjs
 node --test experiments/cloudflare/scale/worker-history.test.mjs
 ```
 
+Para ensayar las [ediciones y bajas recientes](../../docs/cloudflare/cambios-pagos.md), los dos archivos de escala también incluyen la variante `historyDeltas`. Los casos comparan la ruta de versiones anterior y la nueva en bases independientes. El control adicional `phase-b/payment-deltas.sql` se carga solo en PGlite. No se aplica a Supabase. Ejecutar desde la raíz, sin otras pruebas simultáneas.
+
+```sh
+node --test experiments/cloudflare/scale/worker-history.test.mjs
+node --test --test-name-pattern="100 versioned|100 partial" experiments/cloudflare/scale/worker-ledger.test.mjs
+node --test --test-concurrency=1 experiments/cloudflare/history-versions.test.mjs experiments/cloudflare/phase-b/payment-deltas.test.mjs experiments/cloudflare/phase-b/attached.test.mjs
+```
+
 Para repetir la lectura de historial independiente con 10.000 pagos ficticios se puede usar PowerShell desde la raíz. El primer recorrido pasa de 12 páginas de 50 pagos a 10 páginas de 1.000 como en el móvil. Las dos series de tiempos mantienen 100 repeticiones y límite de 50. Se registra el tamaño de la lista de identificadores y los bytes de las respuestas HTTP en ambos motores.
 
 ```powershell
