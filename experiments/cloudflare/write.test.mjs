@@ -77,7 +77,7 @@ test("parallel reservations, stale devices, replay, validation and scoped writes
   assert.deepEqual(await b.reserveIds(1,"accounts",1), [1001]);
 });
 
-test("single transfers check both accounts, workspace, key and receipt in two D1 calls", async t => {
+test("single transfers check both accounts, workspace, key and receipt in one D1 call", async t => {
   const { uid, a, b, db, metrics, addMember, transportFor } = await setup(t);
   await db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'second')").run();
   const fields = { ...move, movement_type: "transfer", destination_amount: "2.50",
@@ -85,7 +85,7 @@ test("single transfers check both accounts, workspace, key and receipt in two D1
   const op = insert("movements", 1, fields);
   const [first] = await a.pushBatch([op]);
   assert.equal(first.status, "applied");
-  assert.equal(metrics.at(-1).dbCalls, 2);
+  assert.equal(metrics.at(-1).dbCalls, 1);
   assert.equal(metrics.at(-1).queries, 4);
   assert.equal((await b.pushBatch([op]))[0].replayed, true);
   assert.equal(metrics.at(-1).dbCalls, 1);
@@ -93,7 +93,7 @@ test("single transfers check both accounts, workspace, key and receipt in two D1
   const [again] = await b.pushBatch([insert("movements", 2, fields)]);
   assert.equal(again.status, "noop");
   assert.equal(again.row_id, 1);
-  assert.equal(metrics.at(-1).dbCalls, 2);
+  assert.equal(metrics.at(-1).dbCalls, 3);
   const [bad] = await a.pushBatch([insert("movements", 2, { ...fields, destination_account_id: 2 })]);
   assert.equal(bad.code, "dependency");
   assert.equal(metrics.at(-1).written, 0);
@@ -110,7 +110,7 @@ test("single transfers check both accounts, workspace, key and receipt in two D1
   assert.equal((await db.prepare("SELECT count(*) n FROM movements").first()).n, 2);
 });
 
-test("permission withdrawn after the initial read aborts the write and its receipt", async t => {
+for (const table of ["movements","accounts"]) test(`permission withdrawn before the ${table} batch blocks all mutations`, async t => {
   const { uid, db } = await setup(t);
   let batches = 0;
   const ctx = {
@@ -121,9 +121,11 @@ test("permission withdrawn after the initial read aborts the write and its recei
       return db.batch(statements);
     } },
   };
-  await assert.rejects(write(ctx, "push_batch", { ops: [insert("movements", 1, move)] }),
+  const op = insert(table, 20, table === "movements" ? move : { name:"test" });
+  await assert.rejects(write(ctx, "push_batch", { ops: [op] }),
     error => error.status === 403);
   assert.equal(batches, 1);
+  assert.equal((await db.prepare("SELECT count(*) n FROM accounts").first()).n, 2);
   for (const table of ["movements", "sync_applied_ops", "revisions"]) {
     assert.equal((await db.prepare("SELECT count(*) n FROM " + table).first()).n, 0);
   }
@@ -192,4 +194,43 @@ test("cold SyncEngine, expired session, revoked access, separate device stores p
   clock += 3600000;
   assert.equal((await boot(b).syncNow(1)).applied, 1);
   assert.equal(await countOutbox(phone), 0);
+});
+
+test("single movement rolls back the revision and ledger if its receipt fails", async t => {
+  const { a, db } = await setup(t);
+  const op = insert("movements", 16, { ...move, client_dedupe_key:"once" });
+  await db.prepare(`CREATE TRIGGER fail_receipt BEFORE INSERT ON sync_applied_ops
+    BEGIN SELECT RAISE(ABORT,'CHECK constraint failed'); END`).run();
+  assert.equal((await a.pushBatch([op]))[0].code, "check_violation");
+  for (const table of ["movements","sync_applied_ops","revisions"]) {
+    assert.equal((await db.prepare("SELECT count(*) n FROM " + table).first()).n, 0);
+  }
+  await db.prepare("DROP TRIGGER fail_receipt").run();
+  await db.prepare("INSERT INTO revisions VALUES(1,9,'2099-12-31T23:59:59.999999Z')").run();
+  const [created] = await a.pushBatch([op]);
+  assert.equal(created.row.updated_at, "2100-01-01T00:00:00.000000Z");
+  assert.equal(created.row.created_at, created.row.updated_at);
+  const [second] = await a.pushBatch([insert("movements",17,move)]);
+  assert.equal(second.row.updated_at, "2100-01-01T00:00:00.000001Z");
+  assert.equal((await a.pushBatch([op]))[0].replayed,true);
+  assert.equal((await db.prepare("SELECT version FROM revisions WHERE ws=1").first()).version, 11);
+  const cursor = { movements:{since:created.row.updated_at,after_id:16} };
+  assert.deepEqual((await a.pullChanges(1,cursor,["movements"],100)).tables.movements.rows.map(r => r.id),[17]);
+});
+
+test("simultaneous independent movements use unique ordered revisions and isolated receipts", async t => {
+  const { a, b, db, addMember, transportFor } = await setup(t);
+  const ops = Array.from({length:12}, (_,i) => insert("movements",i+1,{...move,client_dedupe_key:"fixture-"+i}));
+  const rows = (await Promise.all(ops.map((op,i) => (i%2 ? a : b).pushBatch([op])))).flat();
+  assert.equal(new Set(rows.map(r=>r.row.updated_at)).size,ops.length);
+  assert.ok(rows.every(r=>r.status==="applied" && r.row.source_amount==="2.50"));
+  const other = randomUUID();
+  await addMember(1,other,"member");
+  const [own] = await transportFor(other).pushBatch([{ ...ops[0], row_id:100, fields:move }]);
+  assert.equal(own.row.created_by_user_id,other);
+  assert.equal(own.replayed,undefined);
+  for (const table of ["movements","sync_applied_ops"]) {
+    assert.equal((await db.prepare("SELECT count(*) n FROM " + table).first()).n,13);
+  }
+  assert.equal((await db.prepare("SELECT version FROM revisions WHERE ws=1").first()).version,13);
 });
