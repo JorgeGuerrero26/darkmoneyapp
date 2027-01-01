@@ -2,6 +2,23 @@
 // Only the listed synthetic sync calls can reach the local PostgreSQL control.
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+
+// Install the same PostgreSQL control in the small and large paired tests.
+export async function configureHistory(pg,userId,tx,versioned) {
+  const migrations = ["20261231160000_pull_changes_delta.sql"];
+  if (versioned) migrations.push("20261231164600_subscription_history_versions.sql","20261231165400_subscription_history_cursor.sql");
+  for (const name of migrations) {
+    await pg.admin.exec(await readFile(new URL("../../../supabase/migrations/"+name,import.meta.url),"utf8"));
+  }
+  tx.pullWithHistory = (ws,cursors,tables,limit,token) => pg.asUser(userId,async () => {
+    const args = [ws,JSON.stringify(cursors),tables,limit];
+    const result = versioned
+      ? await pg.db.query("SELECT public.pull_changes_with_history($1,$2::jsonb,$3::text[],$4,$5) r",[...args,token ?? null])
+      : await pg.db.query("SELECT public.pull_changes_delta($1,$2::jsonb,$3::text[],$4,true) r",args);
+    return result.rows[0].r;
+  });
+}
 
 export async function pgListener(t,tx,authorization) {
   const methods = new Map([
@@ -39,8 +56,8 @@ export async function pgListener(t,tx,authorization) {
       if (body.ws !== 1) return res.writeHead(403).end();
       const result = await methods.get(req.url)(body);
       res.end(JSON.stringify(result));
-    } catch {
-      res.writeHead(400).end();
+    } catch (error) {
+      res.writeHead(error?.code === "42501" ? 403 : 400).end();
     }
   });
   listener.listen(0,"127.0.0.1");
@@ -61,7 +78,9 @@ export function httpTransport(origin,authorization,metrics,{ includeHistory, att
     if (!r.ok) throw Error("local status " + r.status);
     const value = JSON.parse(text);
     const elapsedMs = performance.now() - start;
+    const delta = path === "push_and_pull" ? value.changes : value;
     metrics.push({ ...JSON.parse(r.headers.get("x-local-counts") ?? "{}"),
+      historyUnchanged:delta?.history_unchanged,historyIds:delta?.subscription_history?.live_ids?.length,
       path,elapsedMs,sent:Buffer.byteLength(body),received:Buffer.byteLength(text) });
     return value;
   }

@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import "tsx/cjs";
 import { createTestServer } from "../../../lib/offline/__tests__/helpers/pglite-server.ts";
 import { server } from "../server.mjs";
-import { pgListener, httpTransport } from "./http-control.mjs";
+import { configureHistory, pgListener, httpTransport } from "./http-control.mjs";
 
 const require = createRequire(import.meta.url);
 const { createTestDriver } = require("../../../lib/offline/__tests__/helpers/node-sqlite-driver.ts");
@@ -25,6 +25,8 @@ test("paired HTTP sample with joined history and grouped IDs on both engines", t
 
 test("paired HTTP sample with attached changes on both engines", t => measure(t,true,true,true,true));
 
+test("paired HTTP sample with versioned attached history on both engines", t => measure(t,true,true,true,true,true));
+
 // The calls are sequential. Reject changes in the cycle
 // before attributing its remaining wall time to work outside the HTTP transport.
 function recordConfirmation(measurements, calls, confirmationPaths) {
@@ -39,14 +41,14 @@ function recordConfirmation(measurements, calls, confirmationPaths) {
   (measurements.outsideHttp ??= []).push(remaining);
 }
 
-async function measure(t,http,grouped = false,joined = false,attached = false) {
+async function measure(t,http,grouped = false,joined = false,attached = false,historyVersions = false) {
   const confirmationPaths = attached ? ["push_and_pull"] : ["push_batch","pull_changes"];
   if (!joined) confirmationPaths.push("pull_subscription_occurrences");
   const pg = await createTestServer();
   t.after(pg.close);
   const userId = randomUUID();
   const authorization = "Bearer " + randomUUID();
-  const d = await server(http ? { verify: h => h === authorization ? userId : null } : {});
+  const d = await server(http ? { historyVersions, verify: h => h === authorization ? userId : null } : {});
   t.after(d.close);
   const pgMetrics = [];
   const pgTransport = pg.transportFor(userId);
@@ -56,13 +58,7 @@ async function measure(t,http,grouped = false,joined = false,attached = false) {
     pgTransport.reserveIdBlocks = (ws,counts) => pg.asUser(userId,async () =>
       (await pg.db.query("select public.reserve_id_blocks($1,$2::jsonb) blocks",[ws,JSON.stringify(counts)])).rows[0].blocks);
   }
-  if (joined) {
-    const migration = new URL("../../../supabase/migrations/20261231160000_pull_changes_delta.sql",import.meta.url);
-    await pg.admin.exec(await readFile(migration,"utf8"));
-    pgTransport.pullWithHistory = (ws,cursors,tables,limit) => pg.asUser(userId,async () =>
-      (await pg.db.query("select public.pull_changes_delta($1,$2::jsonb,$3::text[],$4,true) as result",
-        [ws,JSON.stringify(cursors),tables,limit])).rows[0].result);
-  }
+  if (joined) await configureHistory(pg,userId,pgTransport,historyVersions);
   const localPG = http && await pgListener(t,pgTransport,authorization);
   const stamp = "2024-02-29T12:00:00.000000Z";
   const seed = "INSERT INTO accounts(workspace_id,name,opening_balance) VALUES(1,'fixture',1000)";
@@ -76,7 +72,7 @@ async function measure(t,http,grouped = false,joined = false,attached = false) {
     await lab.addMember(1,userId);
     const metrics = lab === pg ? pgMetrics : d.metrics;
     const transport = http
-      ? httpTransport(lab === pg ? localPG : d.origin,authorization,metrics,{includeHistory:joined || undefined,attached})
+      ? httpTransport(lab === pg ? localPG : d.origin,authorization,metrics,{includeHistory:joined || undefined,attached,historyVersions})
       : lab.transportFor(userId);
     if (!grouped) delete transport.reserveIdBlocks;
     const db = createTestDriver();
@@ -115,6 +111,7 @@ async function measure(t,http,grouped = false,joined = false,attached = false) {
       const beforeConfirm = client.metrics.length;
       assert.equal((await time("confirm",() => engine.syncNow(1))).applied,1);
       const calls = client.metrics.slice(beforeConfirm);
+      if (historyVersions) assert.equal(calls[0].historyUnchanged,true);
       if (http) recordConfirmation(measurements, calls, confirmationPaths);
       if (client.backend === "D1") {
         assert.deepEqual(calls.map(c=>c.path),confirmationPaths);
@@ -126,7 +123,7 @@ async function measure(t,http,grouped = false,joined = false,attached = false) {
   }
   for (const client of clients) {
     assert.equal((await computeAccountBalances(client.db,1))[0].currentBalance,800);
-    const summary = { backend:client.backend, grouped, joined, attached, n:N, errors:client.errors, retries:client.retries };
+    const summary = { backend:client.backend, grouped, joined, attached, historyVersions, n:N, errors:client.errors, retries:client.retries };
     for (const [name,x] of Object.entries(client.measurements)) {
       assert.equal(x.length,N,name);
       x.sort((a,b) => a-b);
@@ -171,7 +168,7 @@ async function measure(t,http,grouped = false,joined = false,attached = false) {
   }
   const paths = report("D1",d.metrics,["dbCalls","queries","read","written","sent","received"]);
   if (http) assert.deepEqual(report("PG",pgMetrics,["sent","received"]),paths);
-  assert.equal(paths.pull_subscription_occurrences,joined ? N : 4*N);
+  assert.equal(paths.pull_subscription_occurrences ?? 0,historyVersions ? 0 : joined ? N : 4*N);
   assert.equal(paths.push_and_pull ?? 0, attached ? N : 0);
   assert.equal(paths.pull_changes,attached ? 3*N : 4*N);
   assert.equal(paths.reserve_ids ?? 0,grouped ? 0 : N * 14);

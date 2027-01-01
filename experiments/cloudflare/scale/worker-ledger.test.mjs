@@ -4,9 +4,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import "tsx/cjs";
 import { createTestServer } from "../../../lib/offline/__tests__/helpers/pglite-server.ts";
-import { migration, seed, stamp, verify } from "./movement-fixtures.mjs";
+import { seed, stamp, verify } from "./movement-fixtures.mjs";
 import { server } from "../server.mjs";
-import { httpTransport, pgListener } from "../phase-b/http-control.mjs";
+import { configureHistory, httpTransport, pgListener } from "../phase-b/http-control.mjs";
 import { decimal, utc } from "../values.mjs";
 
 const require = createRequire(import.meta.url);
@@ -23,7 +23,6 @@ const revision = "2040-01-01T12:00:00.000001Z";
 
 async function seedBoth(pg,d) {
   await seed(pg,size);
-  await pg.admin.exec(await migration("20261231160000_pull_changes_delta.sql"));
   // Same three-way income/expense mix, every seventh row pending, and a foreign workspace.
   await d.db.prepare(`INSERT INTO accounts(workspace_id,name,opening_balance)
     VALUES(1,'synthetic','500.00'),(2,'isolated','0.00')`).run();
@@ -101,26 +100,27 @@ async function compareLedgers(pg,d,clients) {
   }
 }
 
-test("100 attached confirmations with 100k movements and 10k payments", async t => {
+test("100 attached confirmations with 100k movements and 10k payments", t => measure(t,false));
+test("100 versioned confirmations with 100k movements and 10k payments", t => measure(t,true));
+
+async function measure(t,historyVersions) {
   const pg = await createTestServer();
   t.after(pg.close);
   const userId = randomUUID(), auth = "Bearer " + randomUUID();
-  const d = await server({verify:h=>h===auth ? userId : null});
+  const d = await server({historyVersions,verify:h=>h===auth ? userId : null});
   t.after(d.close);
   for (const lab of [pg,d]) await lab.addMember(1,userId);
   await seedBoth(pg,d);
   assert.equal((await d.db.prepare("SELECT description FROM movements WHERE id=1").first()).description,"synthetic-1");
   const tx = pg.transportFor(userId);
-  tx.pullWithHistory = (ws,cursors,tables,limit) => pg.asUser(userId,async () =>
-    (await pg.db.query("SELECT public.pull_changes_delta($1,$2::jsonb,$3::text[],$4,true) r",
-      [ws,JSON.stringify(cursors),tables,limit])).rows[0].r);
+  await configureHistory(pg,userId,tx,historyVersions);
   const pgOrigin = await pgListener(t,tx,auth);
   const clients = [];
   for (const [backend,origin] of [["PG",pgOrigin],["D1",d.origin]]) {
     const db = createTestDriver();
     t.after(()=>db.close());
     const metrics = [];
-    const transport = httpTransport(origin,auth,metrics,{includeHistory:true,attached:true});
+    const transport = httpTransport(origin,auth,metrics,{includeHistory:true,attached:true,historyVersions});
     delete transport.reserveIdBlocks;
     const engine = new SyncEngine({db,transport});
     const full = await engine.syncNow(1);
@@ -128,6 +128,12 @@ test("100 attached confirmations with 100k movements and 10k payments", async t 
     assert.equal(full.hydrated,true);
     assert.equal((await db.get("SELECT count(*) n FROM movements")).n,size);
     assert.equal((await db.get("SELECT count(*) n FROM subscription_occurrences")).n,history);
+    // A paginated cold start cannot certify a complete snapshot. Warm both
+    // clients once and exclude this first comparison from both samples.
+    const warm = await engine.syncNow(1);
+    assert.equal(warm.error,null);
+    assert.equal(metrics.at(-1).historyIds,history);
+    if (historyVersions) assert.equal(metrics.at(-1).historyUnchanged,false);
     metrics.length = 0;
     clients.push({backend,db,engine,metrics,save:[],confirm:[]});
   }
@@ -158,7 +164,14 @@ test("100 attached confirmations with 100k movements and 10k payments", async t 
       assert.equal(await countOutbox(db),0);
       assert.equal(metrics.length,i+1);
       assert.equal(metrics.at(-1).path,"push_and_pull");
-      if (client.backend === "D1") assert.equal(metrics.at(-1).dbCalls,1);
+      const sample = metrics.at(-1);
+      const reuse = historyVersions && i!==50;
+      assert.equal(sample.historyIds,reuse ? undefined : i<50 ? history : history-1);
+      if (historyVersions) assert.equal(sample.historyUnchanged,reuse);
+      if (client.backend === "D1") {
+        assert.equal(sample.dbCalls,1);
+        if (reuse) assert.ok(sample.read<1000,String(sample.read));
+      }
       if (i===50) {
         assert.equal((await db.get("SELECT money_cents FROM subscription_occurrences WHERE id=1")).money_cents,1936);
         assert.equal(await db.get("SELECT id FROM subscription_occurrences WHERE id=2"),null);
@@ -172,7 +185,10 @@ test("100 attached confirmations with 100k movements and 10k payments", async t 
     for (const key of ["sent","received",...(backend==="D1"?["queries","read","written","dbCalls"]:[])]) {
       totals[key] = metrics.reduce((sum,row)=>sum+row[key],0);
     }
-    t.diagnostic(JSON.stringify({backend,count,save:stats(save),confirm:stats(confirm),...totals}));
+    const ids = metrics.reduce((sum,row)=>sum+(row.historyIds ?? 0),0);
+    const reused = metrics.filter(row=>row.historyUnchanged).length;
+    assert.equal(reused,historyVersions ? count-1 : 0);
+    t.diagnostic(JSON.stringify({backend,count,historyVersions,ids,reused,save:stats(save),confirm:stats(confirm),...totals}));
   }
   await compareLedgers(pg,d,clients);
-});
+}
