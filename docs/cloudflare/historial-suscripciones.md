@@ -75,9 +75,9 @@ Con la caché compartida y sin limpiarla entre exportaciones, se verificó la se
 
 ## Límites para la fase B
 
-- Mantener las opciones desactivadas hasta validar en dispositivos, con red móvil, modo avión, cambio de cuenta y dos dispositivos. Siguen pendientes las pruebas en iPhone, Android y navegador. El [plan](../PLAN-CLOUDFLARE.md) conserva las casillas abiertas.
+- Mantener las opciones desactivadas hasta validar en dispositivos, con red móvil, modo avión, cambio de cuenta y dos dispositivos. El [ensayo de enero](guardado-local.md) comprobó la cola en Chrome y Edge. Siguen pendientes iPhone, Android y la interfaz web completa. El [plan](../PLAN-CLOUDFLARE.md) conserva las casillas abiertas.
 - Antes de aplicar SQL en otro entorno, comprobar que la visibilidad de pagos depende de los mismos padres y permisos. Revisar restricciones, permisos de los disparadores, escrituras concurrentes, cascadas, importaciones históricas y el orden de los disparadores de `updated_at`. Cambios de reglas de visibilidad pueden requerir una invalidación adicional.
-- El ahorro corresponde a un historial vigente. La lectura tras cambios, la primera descarga y las reparaciones siguen requiriendo listas completas. El coste de calcular la marca depende del número de suscripciones visibles. Se probaron 1 y 100 suscripciones visibles. Falta medir espacios con más suscripciones y usuarios concurrentes.
+- El ahorro corresponde a un historial vigente. La lectura tras cambios, la primera descarga y las reparaciones siguen requiriendo listas completas. El coste de calcular la marca depende del número de suscripciones visibles. Se probaron 1 y 100 suscripciones visibles. El [ensayo con siete sesiones](guardado-local.md#siete-conexiones-y-500-mib) utilizó un mismo miembro. Falta medir espacios con más suscripciones y varios usuarios concurrentes.
 - El coste adicional del laboratorio fue US$0. No modifica el [presupuesto estimado](informe.md#presupuesto-mensual) ni autoriza la fase C. PostgreSQL permanece como único escritor.
 
 ## Reproducción
