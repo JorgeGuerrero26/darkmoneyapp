@@ -121,3 +121,52 @@ test("a stable mark skips both history scans and rotations scale with members", 
   assert.equal(writes[6]-writes[0],6);
   t.diagnostic(JSON.stringify({cold,warm,writes}));
 });
+
+test("bounded payment changes skip the full list only for a verified member and retained version", async t=>{
+  const d = await server({historyDeltas:true});
+  t.after(d.close);
+  const user=randomUUID(), other=randomUUID();
+  await d.addMember(1,user);
+  await d.addMember(1,other);
+  await d.addMember(2,other);
+  const run = q=>d.db.prepare(q).run();
+  for (const q of [subscription(1),subscription(2),payment(1,1),payment(1,2),payment(2,3)]) await run(q);
+  const read = (token=null,uid=user,ws=1,limit=100,enabled=true) =>
+    d.transportFor(uid,{historyVersions:true,historyDeltas:enabled}).pullChanges(ws,
+      {subscription_occurrences:{since}},["accounts"],limit,token);
+  const original = (await read()).history_token;
+  await run("UPDATE subscription_occurrences SET expected_amount='17.91' WHERE id=1");
+  await run("DELETE FROM subscription_occurrences WHERE id=2");
+  const result = await read(original);
+  assert.equal(result.subscription_history,undefined);
+  assert.equal(result.history_unchanged,false);
+  assert.equal(result.history_delta.base,original);
+  assert.deepEqual(result.history_delta.ids,[1,2]);
+  assert.deepEqual(result.history_delta.deleted,[2]);
+  assert.deepEqual(result.history_delta.rows.map(r=>[r.id,r.workspace_id,r.expected_amount]),[[1,1,"17.91"]]);
+  assert.equal(d.metrics.at(-1).dbCalls,1);
+  assert.equal((await read(result.history_token)).history_unchanged,true);
+  assert.deepEqual((await read(original,user,1,100,false)).subscription_history.live_ids,[1]);
+  assert.deepEqual((await read(original,user,1,1)).subscription_history.live_ids,[1]);
+  assert.deepEqual((await read(original,other)).subscription_history.live_ids,[1]);
+  assert.deepEqual((await read(original,other,2)).subscription_history.live_ids,[3]);
+  await assert.rejects(read(original,user,2),/403/);
+  await assert.rejects(d.db.batch([d.db.prepare("DELETE FROM subscription_occurrences WHERE id=1"),
+    d.db.prepare(payment(2,3))]),/UNIQUE/);
+  assert.equal((await read(result.history_token)).history_unchanged,true);
+  for(let i=0;i<16;i++) await run(`UPDATE subscription_occurrences SET expected_amount='20.${10+i}' WHERE id=1`);
+  const bounded = await read(result.history_token);
+  assert.deepEqual(bounded.history_delta.ids,[1]);
+  assert.equal(bounded.history_delta.rows[0].expected_amount,"20.25");
+  await run(payment(1,4));
+  assert.deepEqual((await read(result.history_token)).subscription_history.live_ids,[1,4]);
+  const move = (await read()).history_token, target=(await read(null,other,2)).history_token;
+  await run("UPDATE subscription_occurrences SET subscription_id=2 WHERE id=1");
+  assert.deepEqual((await read(move)).subscription_history.live_ids,[4]);
+  assert.deepEqual((await read(target,other,2)).subscription_history.live_ids,[1,3]);
+  const before=(await read()).history_token;
+  await run("DELETE FROM subscriptions WHERE id=1");
+  assert.deepEqual((await read(before)).subscription_history.live_ids,[]);
+  await d.db.prepare("DELETE FROM workspace_members WHERE user_id=?").bind(user).run();
+  await assert.rejects(read(before),/403/);
+});

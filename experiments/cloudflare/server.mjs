@@ -1,7 +1,7 @@
 import { local } from "./local.mjs";
 import { installHistoryVersions, migrate } from "./schema.mjs";
 
-export async function server({ legacyFixture = false, verify, accountsOnly = false, historyVersions = false } = {}) {
+export async function server({ legacyFixture = false, verify, accountsOnly = false, historyDeltas = false, historyVersions = historyDeltas } = {}) {
   const env = await local(["access", "columns", "values", "read", "schema", "write"], `
     import { api, check } from "./access.mjs";
     import { planChanges, read } from "./read.mjs";
@@ -11,13 +11,14 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
         check(path === "pull_changes" && body.tables?.length === 1 && body.tables[0] === "accounts" && !body.include_history,403);
       }
       ctx.historyVersions = ${historyVersions === true};
+      ctx.historyDeltas = ${historyDeltas === true};
       if (path === "push_and_pull") return write(ctx,"push_batch",body,planChanges(ctx,body));
       return ["reserve_ids","reserve_id_blocks","push_batch"].includes(path) ? write(ctx,path,body) : read(ctx,path,body);
     }, ${accountsOnly === true});
   `, verify);
   try {
     await migrate(env.db, legacyFixture);
-    if (historyVersions) await installHistoryVersions(env.db);
+    if (historyVersions) await installHistoryVersions(env.db, historyDeltas);
   } catch (error) { await env.close(); throw error; }
   const metrics = [];
   const transportFor = (uid, hooks = {}) => {
@@ -35,9 +36,11 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
     return {
       expire,
       historyVersions: !!hooks.historyVersions,
+      historyDeltas: !!hooks.historyDeltas,
       pullChanges: (ws, cursors, tables, limit, token) => call("pull_changes", {
         ws, cursors, tables, limit, include_history: hooks.historyVersions || hooks.includeHistory,
         history_token: hooks.historyVersions ? token ?? null : undefined,
+        history_deltas: hooks.historyDeltas || undefined,
       }),
       pullSubscriptionOccurrences: (ws, cursor, limit) => call("pull_subscription_occurrences", { ws, cursor, limit }),
       liveIds: (ws, tables) => call("sync_live_ids", { ws, tables }),

@@ -4,12 +4,14 @@ import { normalize, utc } from "./values.mjs";
 
 // Each statement enforces membership in the same D1 batch. The outer joins
 // distinguish an authorized empty history (null ID) from denied access (no rows).
-function historyStatements({ sql, ws, uid }, base, limit, token = null) {
+function historyStatements({ sql, ws, uid }, base, limit, token = null, deltas = false) {
   const { since, after } = base;
   // Uncorrelated lookup: a valid proof skips the ID list and both index ranges.
+  const match = deltas ? ` OR EXISTS(SELECT 1 FROM json_each(v.recent) WHERE value->>'base'=?)` : "";
   const scope = "m.workspace_id=? AND m.user_id=?" + (token ? ` AND NOT EXISTS(
-    SELECT 1 FROM subscription_history_versions WHERE workspace_id=? AND user_id=? AND version=?)` : "");
+    SELECT 1 FROM subscription_history_versions v WHERE workspace_id=? AND user_id=? AND (version=?${match}))` : "");
   const args = token ? [ws,uid,ws,uid,token] : [ws,uid];
+  if (deltas) args.push(token);
   // Two disjoint index ranges avoid scanning every row sharing the last
   // timestamp. The global order and limit apply across all subscriptions.
   const page = `SELECT t.*,s.workspace_id FROM workspace_members m
@@ -27,6 +29,22 @@ function historyStatements({ sql, ws, uid }, base, limit, token = null) {
           UNION ALL ${page} AND t.updated_at>?
           ORDER BY updated_at,id LIMIT ?`, ...args, since, after, ...args, since, limit + 1),
   ];
+}
+
+// Re-read each changed ID once in the same snapshot, even for an old timestamp.
+// An ID absent from the authorized join is a deletion in this workspace.
+function recentPayments({ sql, ws, uid }, sent) {
+  return sql(`WITH changed AS (
+    SELECT DISTINCT item.value->>'id' AS changed_id FROM workspace_members m
+    JOIN subscription_history_versions v USING(workspace_id,user_id)
+    JOIN json_each(v.recent) item
+    WHERE m.workspace_id=? AND m.user_id=? AND v.version<>?
+      AND item.key>=(SELECT key FROM json_each(v.recent) WHERE value->>'base'=?)
+  )
+  SELECT c.changed_id,t.* FROM changed c LEFT JOIN subscription_occurrences t
+    ON t.id=c.changed_id AND EXISTS(
+      SELECT 1 FROM subscriptions s WHERE s.id=t.subscription_id AND s.workspace_id=?)
+  ORDER BY c.changed_id`,ws,uid,sent,sent,ws);
 }
 
 function historyPage([active, changes], base, limit, floor) {
@@ -67,7 +85,7 @@ export async function read(ctx, path, body) {
   const time = Date.now();
   const floor = utc(new Date(time - 120000).toISOString());
   const server_time = utc(new Date(time).toISOString());
-  if (nested || live) check(body.history_token === undefined);
+  if (nested || live) check(body.history_token === undefined && body.history_deltas === undefined);
   if (nested) {
     const base = cursorBase(body.cursor);
     const results = await ctx.db.batch(historyStatements(ctx, base, limit));
@@ -97,17 +115,20 @@ function planRead(ctx,body,live,floor,server_time) {
   const requested = body.history_token !== undefined;
   if (requested) check(body.include_history === true && (body.history_token === null ||
     (typeof body.history_token === "string" && /^[a-f0-9]{64}$/.test(body.history_token))));
+  check(body.history_deltas === undefined || (requested && typeof body.history_deltas === "boolean"));
   const versioned = requested && ctx.historyVersions;
   const history = versioned || (body.include_history && cursors[child]?.since != null) ? cursorBase(cursors[child]) : null;
   const sent = versioned && history.since ? body.history_token : null;
+  const deltas = !!(sent && body.history_deltas && ctx.historyDeltas && limit>=16);
   const statements = [];
   if (versioned) {
     statements.push(ctx.sql(`SELECT v.version FROM workspace_members m
       JOIN subscription_history_versions v USING(workspace_id,user_id)
       WHERE m.workspace_id=? AND m.user_id=?`,ctx.ws,ctx.uid));
   }
-  if (history) statements.push(...historyStatements(ctx,history,limit,sent));
+  if (history) statements.push(...historyStatements(ctx,history,limit,sent,deltas));
   else statements.push(ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid));
+  if (deltas) statements.push(recentPayments(ctx,sent));
   const offset = statements.length;
   const bases = {};
   for (const table of names) {
@@ -138,6 +159,15 @@ function planRead(ctx,body,live,floor,server_time) {
       const version = versioned ? results[0].results[0].version : null;
       if (sent && version === sent) {
         return { ...response, history_unchanged:true, history_token:version };
+      }
+      if (deltas && results[3].results.length) {
+        const delta = {workspace_id:ctx.ws,base:sent,ids:[],rows:[],deleted:[]};
+        for (const {changed_id,...row} of results[3].results) {
+          delta.ids.push(changed_id);
+          if (row.id == null) delta.deleted.push(changed_id);
+          else delta.rows.push(normalize(child,{...row,workspace_id:ctx.ws}));
+        }
+        return { ...response, history_unchanged:false, history_token:version, history_delta:delta };
       }
       const page = historyPage(versioned ? results.slice(1,3) : results, history, limit, floor);
       response.subscription_history = { ...page, server_time };

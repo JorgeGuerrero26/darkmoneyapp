@@ -88,13 +88,21 @@ export async function migrate(db, legacyFixture = false) {
 
 // Opt-in lab schema. A random marker per membership lets SQL gate both history
 // queries in the same batch as the permission check, including on receipt replay.
-export async function installHistoryVersions(db) {
+export async function installHistoryVersions(db, deltas = false) {
   const token = "lower(hex(randomblob(32)))";
-  const rotate = where => `UPDATE subscription_history_versions SET version=${token} WHERE ${where};`;
+  // Keep the preceding marker and an ID, never payment fields. Permissions,
+  // changes to parents and moves invalidate the entire window for both sides.
+  const rotate = (where, payment) => {
+    const events = deltas && payment
+      ? `json_insert(CASE WHEN json_array_length(recent)>=16 THEN json_remove(recent,'$[0]') ELSE recent END,
+          '$[#]',json_object('base',version,'id',${payment}))`
+      : "'[]'";
+    return `UPDATE subscription_history_versions SET recent=${events},version=${token} WHERE ${where};`;
+  };
   const statements = [
     `CREATE TABLE IF NOT EXISTS subscription_history_versions(
       workspace_id INTEGER NOT NULL, user_id TEXT NOT NULL, version TEXT NOT NULL DEFAULT (${token}),
-      PRIMARY KEY(workspace_id,user_id),
+      recent TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(workspace_id,user_id),
       FOREIGN KEY(workspace_id,user_id) REFERENCES workspace_members(workspace_id,user_id)
         ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID`,
     `INSERT OR IGNORE INTO subscription_history_versions(workspace_id,user_id)
@@ -117,12 +125,18 @@ export async function installHistoryVersions(db) {
     // A cursor repair sees only the destination. The outer update must also
     // invalidate the original parent when a payment moves between subscriptions.
     const childChange = action === "UPDATE"
-      ? "WHEN NEW.updated_at>OLD.updated_at OR NEW.subscription_id<>OLD.subscription_id" : "";
+      ? "WHEN NEW.updated_at>OLD.updated_at OR NEW.id<>OLD.id OR NEW.subscription_id<>OLD.subscription_id" : "";
+    const payment = action === "DELETE" ? "OLD.id" : "NEW.id";
+    const moved = "OLD.id<>NEW.id OR NEW.subscription_id<>OLD.subscription_id";
+    const scope = "workspace_id IN (SELECT workspace_id FROM subscriptions WHERE id IN ("+parents+"))";
+    const mutation = action === "UPDATE"
+      ? rotate("("+moved+") AND "+scope) + rotate("NOT ("+moved+") AND "+scope,payment)
+      : rotate(scope,payment);
     statements.push(
       `CREATE TRIGGER IF NOT EXISTS history_parent_${action} AFTER ${action} ON subscriptions ${parentChange}
         BEGIN ${rotate("workspace_id IN ("+spaces+")")} END`,
       `CREATE TRIGGER IF NOT EXISTS history_payment_${action} AFTER ${action} ON subscription_occurrences ${childChange}
-        BEGIN ${rotate("workspace_id IN (SELECT workspace_id FROM subscriptions WHERE id IN ("+parents+"))")} END`,
+        BEGIN ${mutation} END`,
     );
   }
   await db.batch(statements.map(q=>db.prepare(q)));
