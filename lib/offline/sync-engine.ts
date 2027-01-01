@@ -25,7 +25,7 @@ import type { SqlDriver, SqlExecutor } from "./sql-driver";
 import type { PullCursor, PullResponse, PushOp, PushResult, SyncChange, SyncReport, SyncTransport } from "./sync-types";
 
 // Solo vale para la primera página del mismo ciclo. Nunca se guarda entre sesiones.
-type AttachedRead = { cursors: Record<string, PullCursor>; response: PullResponse };
+type AttachedRead = { cursors: Record<string, PullCursor>; response: PullResponse; sent: string | null };
 
 // Una respuesta HTTP incompleta no puede dar por resuelta el alta ni sustituir su fila.
 function matchesMovementReceipt(op: PushOp, receipt: PushResult): boolean {
@@ -305,17 +305,21 @@ export class SyncEngine {
       let results: PushResult[];
       try {
         const [first] = request;
-        if (this.transport.pushMovementAndPull && report.hydrated && !force && !this.transport.historyVersions &&
+        if (this.transport.pushMovementAndPull && report.hydrated && !force &&
             request.length === 1 && !first.group_id && first.table === "movements" && first.kind === "insert") {
           const cursors = await this.loadCursors(workspaceId);
-          const reply = await this.transport.pushMovementAndPull(first, cursors, DIRECT_MIRRORED_TABLES, PULL_PAGE_LIMIT);
+          // Solo puede quedar este envío. Un reintento debe volver a cotejar el historial completo.
+          const eligible = this.transport.historyVersions && cursors.subscription_occurrences.since &&
+            !ops[0].attempts && !report.rejected && !report.retried && await countOutbox(this.db, workspaceId) === 1;
+          const sent = eligible ? await readHistoryToken(this.db, workspaceId, this.now()) : null;
+          const reply = await this.transport.pushMovementAndPull(first, cursors, DIRECT_MIRRORED_TABLES, PULL_PAGE_LIMIT, sent);
           results = reply.results;
           const [receipt] = results;
           if (results.length !== 1 || !matchesMovementReceipt(first, receipt)) {
             throw new Error("La confirmación no corresponde al movimiento pendiente.");
           }
           if (receipt.status === "applied" && reply.changes && scopedRead(reply.changes, workspaceId)) {
-            attached = { cursors, response: reply.changes };
+            attached = { cursors, response: reply.changes, sent };
           }
         } else {
           results = await this.transport.pushBatch(request);
@@ -516,7 +520,10 @@ export class SyncEngine {
       const proof = eligible ? await readHistoryToken(this.db,workspaceId,this.now()) : null;
       const sent = proof && !await countOutbox(this.db,workspaceId) ? proof : null;
       // Una reparación o una operación rechazada pueden haber cambiado los cursores.
+      // Revalidar después del envío por si la marca caducó o cambió la copia local durante la petición.
       const initial = attached && page === 0 && !report.rejected && !report.retried &&
+        (!attached.response.history_unchanged || (sent && sent === attached.sent &&
+          attached.response.history_token === sent && !attached.response.subscription_history)) &&
         MIRRORED_TABLES.every(table => cursors[table].since === attached.cursors[table].since &&
           cursors[table].after_id === attached.cursors[table].after_id) ? attached.response : undefined;
       const response = initial ?? (sent

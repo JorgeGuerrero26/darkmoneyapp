@@ -16,13 +16,13 @@ const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const fields = { source_account_id:1, source_amount:1.23, movement_type:"expense",
   status:"posted", occurred_at:"2026-01-01T00:00:00Z" };
 
-async function setup(t) {
+async function setup(t,historyVersions=false) {
   const userId = randomUUID(), auth = "Bearer " + randomUUID();
-  const d = await server({verify: h => h === auth ? userId : null});
+  const d = await server({historyVersions,verify: h => h === auth ? userId : null});
   t.after(d.close);
   await d.addMember(1,userId);
   await d.db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'private')").run();
-  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true});
+  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true,historyVersions});
   const db = createTestDriver();
   t.after(() => db.close());
   const save = key => createMovementLocal(db,{workspaceId:1,userId,fields:{...fields,client_dedupe_key:key}});
@@ -161,4 +161,59 @@ test("a verified duplicate adopts the existing ID and a conflicting amount is re
     assert.equal(await db.get("SELECT id FROM movements WHERE id=?",[pending.id]),null);
     await check(1+i,i ? -2.47 : -1.23);
   }
+});
+
+test("attached proof expires without sliding, rechecks in-flight changes and replays safely", async t => {
+  const { d, db, tx, save, paths, check } = await setup(t,true);
+  await d.db.prepare(`INSERT INTO subscriptions(workspace_id,name,amount,frequency,next_due_date)
+    VALUES(1,'fixture','1.98','monthly','2026-01-01')`).run();
+  await d.db.prepare(`INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
+    VALUES(1,'2026-01-01','1.98')`).run();
+  let now = Date.now(), action, sent, unchanged;
+  const engine = new SyncEngine({db,now:()=>now,transport:{...tx,async pushMovementAndPull(...args) {
+    sent = args[4];
+    const reply = await tx.pushMovementAndPull(...args);
+    unchanged = reply.changes.history_unchanged;
+    assert.equal(d.metrics.at(-1).dbCalls,1);
+    if (action==="wrong") reply.changes.history_token = "a".repeat(64);
+    if (action==="expired") now+=300000;
+    if (action==="deleted") await db.run("DELETE FROM subscription_occurrences WHERE id=1");
+    if (action==="lost") throw Error("Network request failed");
+    if (action==="retry") assert.equal(reply.results[0].replayed,true);
+    return reply;
+  }}});
+  assert.equal((await engine.syncNow(1)).error,null);
+  let n=0;
+  async function confirm(step,hit,reload=false) {
+    action=step;
+    if (step!=="retry") await save("key-"+n);
+    paths();
+    const report = await engine.syncNow(1);
+    assert.equal(report.error,null);
+    assert.equal(report.applied,1);
+    assert.equal(unchanged,hit);
+    assert.equal(!!sent,hit);
+    const calls = paths();
+    assert.equal(calls[0],"push_and_pull");
+    assert.equal(calls.includes("pull_changes"),reload);
+    assert.equal((await db.get("SELECT money_cents FROM subscription_occurrences WHERE id=1")).money_cents,198);
+    n++;
+  }
+  now+=299999;
+  await confirm("stable",true);
+  now+=1;
+  await confirm("ttl",false);
+  await confirm("expired",true,true);
+  await confirm("wrong",true,true);
+  await confirm("deleted",true,true);
+  await engine.syncNow(1);
+  now-=1000;
+  await confirm("clock",false);
+  action="lost";
+  await save("key-"+n);
+  assert.equal((await engine.syncNow(1)).retried,1);
+  assert.equal(await countOutbox(db),1);
+  now+=60000;
+  await confirm("retry",false);
+  await check(n,-8.61);
 });

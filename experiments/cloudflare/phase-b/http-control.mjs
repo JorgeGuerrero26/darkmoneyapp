@@ -6,7 +6,7 @@ import { once } from "node:events";
 export async function pgListener(t,tx,authorization) {
   const methods = new Map([
     ["/pull_changes", b => b.include_history && tx.pullWithHistory
-      ? tx.pullWithHistory(b.ws,b.cursors,b.tables,b.limit)
+      ? tx.pullWithHistory(b.ws,b.cursors,b.tables,b.limit,b.history_token)
       : tx.pullChanges(b.ws,b.cursors,b.tables,b.limit)],
     ["/pull_subscription_occurrences", b => tx.pullSubscriptionOccurrences(b.ws,b.cursor,b.limit)],
     ["/sync_live_ids", b => tx.liveIds(b.ws,b.tables)],
@@ -19,7 +19,7 @@ export async function pgListener(t,tx,authorization) {
     if (!b.include_history || b.ops?.length !== 1 || b.ops[0].workspace_id !== b.ws ||
         b.ops[0].table !== "movements" || b.ops[0].kind !== "insert" || b.ops[0].group_id != null) throw Error("invalid");
     const results = await tx.pushBatch(b.ops);
-    const changes = await tx.pullWithHistory(b.ws,b.cursors,b.tables,b.limit);
+    const changes = await tx.pullWithHistory(b.ws,b.cursors,b.tables,b.limit,b.history_token);
     return { results, changes };
   });
   const listener = createServer(async (req,res) => {
@@ -49,7 +49,7 @@ export async function pgListener(t,tx,authorization) {
   return "http://127.0.0.1:" + listener.address().port;
 }
 
-export function httpTransport(origin,authorization,metrics,{ includeHistory, attached } = {}) {
+export function httpTransport(origin,authorization,metrics,{ includeHistory, attached, historyVersions = false } = {}) {
   const url = new URL(origin);
   if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw Error("local only");
   async function call(path,args) {
@@ -66,13 +66,16 @@ export function httpTransport(origin,authorization,metrics,{ includeHistory, att
     return value;
   }
   return {
-    pullChanges:(ws,cursors,tables,limit) => call("pull_changes",{ws,cursors,tables,limit,include_history:includeHistory}),
+    historyVersions,
+    pullChanges:(ws,cursors,tables,limit,token) => call("pull_changes",{ws,cursors,tables,limit,
+      include_history:historyVersions || includeHistory,history_token:historyVersions ? token ?? null : undefined}),
     pullSubscriptionOccurrences:(ws,cursor,limit) => call("pull_subscription_occurrences",{ws,cursor,limit}),
     liveIds:(ws,tables) => call("sync_live_ids",{ws,tables}),
     reserveIds:(ws,table,count) => call("reserve_ids",{ws,table,count}),
     reserveIdBlocks:(ws,counts) => call("reserve_id_blocks",{ws,counts}),
     pushBatch:ops => call("push_batch",{ws:ops[0]?.workspace_id,ops}),
-    ...(attached ? { pushMovementAndPull:(op,cursors,tables,limit) =>
-      call("push_and_pull",{ws:op.workspace_id,ops:[op],cursors,tables,limit,include_history:true}) } : {}),
+    ...(attached ? { pushMovementAndPull:(op,cursors,tables,limit,token) =>
+      call("push_and_pull",{ws:op.workspace_id,ops:[op],cursors,tables,limit,include_history:true,
+        history_token:historyVersions ? token ?? null : undefined}) } : {}),
   };
 }
