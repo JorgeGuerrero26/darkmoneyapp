@@ -34,17 +34,18 @@ function historyStatements({ sql, ws, uid }, base, limit, token = null, deltas =
 // Re-read each changed ID once in the same snapshot, even for an old timestamp.
 // An ID absent from the authorized join is a deletion in this workspace.
 function recentPayments({ sql, ws, uid }, sent) {
-  return sql(`WITH changed AS (
-    SELECT DISTINCT item.value->>'id' AS changed_id FROM workspace_members m
-    JOIN subscription_history_versions v USING(workspace_id,user_id)
-    JOIN json_each(v.recent) item
+  return sql(`WITH state AS MATERIALIZED (
+    SELECT v.recent,(SELECT key FROM json_each(v.recent) WHERE value->>'base'=?) first_event
+    FROM workspace_members m JOIN subscription_history_versions v USING(workspace_id,user_id)
     WHERE m.workspace_id=? AND m.user_id=? AND v.version<>?
-      AND item.key>=(SELECT key FROM json_each(v.recent) WHERE value->>'base'=?)
+  ), changed AS (
+    SELECT DISTINCT item.value->>'id' AS changed_id FROM state JOIN json_each(state.recent) item
+    WHERE item.key>=state.first_event
   )
   SELECT c.changed_id,t.* FROM changed c LEFT JOIN subscription_occurrences t
     ON t.id=c.changed_id AND EXISTS(
       SELECT 1 FROM subscriptions s WHERE s.id=t.subscription_id AND s.workspace_id=?)
-  ORDER BY c.changed_id`,ws,uid,sent,sent,ws);
+  ORDER BY c.changed_id`,sent,ws,uid,sent,ws);
 }
 
 function historyPage([active, changes], base, limit, floor) {
