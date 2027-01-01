@@ -79,6 +79,8 @@ Los dos motores terminaron con 200 movimientos, saldo 800,00, cola vacía, cero 
 
 Para continuar conviene medir las escrituras de `push_batch` y la lectura de pagos en el Worker. Los tiempos medios de ambas llamadas fueron 11,227 y 6,973 ms en D1, frente a 6,014 y 4,371 ms en PostgreSQL. Mantener PostgreSQL como único escritor y repetir el ensayo en dispositivos antes de considerar un cambio.
 
+El [ensayo posterior de confirmación](confirmacion-worker.md) reunió el alta y la primera página de cambios en una petición. Incluye la recuperación de la cola si se pierde o se altera el recibo y la comparación con 100.000 movimientos.
+
 ## Comprobaciones complementarias
 
 - Pasaron 2.030 pruebas de Jest en 265 suites. Se excluyeron cuatro archivos que pueden cargar capturas financieras locales, incluidos los casos de `phase3-calculations`. No se usaron esas capturas.

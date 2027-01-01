@@ -38,9 +38,17 @@ node --test --test-concurrency=1 --test-name-pattern="grouped reservations|paire
 
 En la medición del 31 de diciembre se ejecutó el último comando con la referencia local `b35e37e0` y con `833245ed`. El campo `dbCalls` cuenta llamadas del Worker a D1 y `queries` cuenta sentencias. La prueba de historial comprueba 600 pagos ficticios con la misma hora y un pago de otro espacio. Valida paginación, cambios, bajas, revocación y decimales exactos contra PostgreSQL. La referencia registra el consumo inicial y la versión optimizada comprueba que se haga una sola llamada por página.
 
-Las dos pruebas HTTP de performance.test.mjs separan el tiempo de confirmación por envío, descarga de cambios, historial de suscripciones y tiempo fuera del transporte. Verifican las tres llamadas en orden para este conjunto de datos. El diagnóstico da la mediana y el p95 en milisegundos por etapa, además de las medias en `confirmMeanMs`. Para estimar la contribución de cada etapa a la diferencia entre motores se restan las medias. Los percentiles de cada etapa pueden corresponder a vueltas distintas.
+Las pruebas HTTP de performance.test.mjs separan el tiempo en el transporte y fuera de él. Comprueban el orden de las llamadas. El protocolo inicial requiere tres peticiones para confirmar el alta, la lectura con historial requiere dos y la confirmación con cambios adjuntos requiere una. El diagnóstico da la mediana y el p95 en milisegundos por etapa, además de las medias en `confirmMeanMs`. Para estimar la contribución de cada etapa a la diferencia entre motores se restan las medias. Los percentiles de cada etapa pueden corresponder a vueltas distintas.
 
-Para repetir con 10.000 pagos ficticios se puede usar PowerShell desde la raíz. El primer recorrido pasa de 12 páginas de 50 pagos a 10 páginas de 1.000 como en el móvil. Las dos series de tiempos mantienen 100 repeticiones y límite de 50. Se registra el tamaño de la lista de identificadores y los bytes de las respuestas HTTP en ambos motores.
+Para comparar esas tres variantes con reserva agrupada y comprobar la recuperación de la cola, ejecutar desde la raíz. El último comando es una prueba adicional de escala fuera de la suite B. Usa 100.000 movimientos y 10.000 pagos, con 100 confirmaciones por motor. Los [resultados y límites](../../docs/cloudflare/confirmacion-worker.md) distinguen el control de PostgreSQL con todos los identificadores del historial de la alternativa con marcas de versión.
+
+```sh
+node --test --test-name-pattern="grouped reservations|joined history|attached changes" experiments/cloudflare/phase-b/performance.test.mjs
+node --test experiments/cloudflare/phase-b/attached.test.mjs
+node --test experiments/cloudflare/scale/worker-ledger.test.mjs
+```
+
+Para repetir la lectura de historial independiente con 10.000 pagos ficticios se puede usar PowerShell desde la raíz. El primer recorrido pasa de 12 páginas de 50 pagos a 10 páginas de 1.000 como en el móvil. Las dos series de tiempos mantienen 100 repeticiones y límite de 50. Se registra el tamaño de la lista de identificadores y los bytes de las respuestas HTTP en ambos motores.
 
 ```powershell
 $env:DARKMONEY_LAB_LARGE_HISTORY = "1"
