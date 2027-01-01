@@ -7,12 +7,21 @@ export type PullCursor = { since: string | null; after_id: number };
 type PullPage = { rows: ServerRow[]; has_more: boolean; next: { since: string | null; after_id: number | null } };
 export type SubscriptionOccurrencePull = PullPage & { live_ids: number[] };
 
+export type PaymentChanges = {
+  workspace_id: number;
+  base: string;
+  ids: number[];
+  rows: ServerRow[];
+  deleted: number[];
+};
+
 export type PullResponse = {
   server_time: string;
   tables: Record<string, PullPage>;
   subscription_history?: SubscriptionOccurrencePull;
   history_token?: string | null;
   history_unchanged?: boolean;
+  history_delta?: PaymentChanges;
 };
 
 export type PushOp = {
@@ -53,6 +62,7 @@ export type LiveIdSnapshot = {
 
 export interface SyncTransport {
   readonly historyVersions?: boolean;
+  readonly historyDeltas?: boolean;
   /** null indica que el servidor todavía solo ofrece reserve_ids. */
   reserveIdBlocks?(workspaceId: number, counts: Record<string, number>): Promise<Record<string, number[]> | null>;
   reserveIds(workspaceId: number, table: string, count: number): Promise<number[]>;

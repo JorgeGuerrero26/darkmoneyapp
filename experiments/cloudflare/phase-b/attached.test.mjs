@@ -16,13 +16,13 @@ const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const fields = { source_account_id:1, source_amount:1.23, movement_type:"expense",
   status:"posted", occurred_at:"2026-01-01T00:00:00Z" };
 
-async function setup(t,historyVersions=false) {
+async function setup(t,historyVersions=false,historyDeltas=false) {
   const userId = randomUUID(), auth = "Bearer " + randomUUID();
-  const d = await server({historyVersions,verify: h => h === auth ? userId : null});
+  const d = await server({historyVersions,historyDeltas,verify: h => h === auth ? userId : null});
   t.after(d.close);
   await d.addMember(1,userId);
   await d.db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'private')").run();
-  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true,historyVersions});
+  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true,historyVersions,historyDeltas});
   const db = createTestDriver();
   t.after(() => db.close());
   const save = key => createMovementLocal(db,{workspaceId:1,userId,fields:{...fields,client_dedupe_key:key}});
@@ -216,4 +216,69 @@ test("attached proof expires without sliding, rechecks in-flight changes and rep
   now+=60000;
   await confirm("retry",false);
   await check(n,-8.61);
+});
+
+test("partial payment edits and removals roll back together, reapply once and never renew the TTL", async t=>{
+  const { d, db, tx, save, paths, check } = await setup(t,true,true);
+  const run = sql=>d.db.prepare(sql).run();
+  await run(`INSERT INTO subscriptions(workspace_id,name,amount,frequency,next_due_date)
+    VALUES(1,'fixture','1.98','monthly','2026-01-01'),(2,'other','2.33','monthly','2026-01-01')`);
+  await run(`INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
+    VALUES(1,'2026-01-01','1.98'),(1,'2026-02-01','2.03'),(2,'2026-01-01','2.33')`);
+  const values = async ()=>(await db.all("SELECT money_cents FROM subscription_occurrences ORDER BY id")).map(r=>r.money_cents);
+  const proof = async ()=>JSON.parse((await db.get("SELECT value FROM meta WHERE key='subscription_history_proof'")).value);
+  let now=Date.now(), corrupt, invalidate=false;
+  const engine = new SyncEngine({db,now:()=>now,transport:{...tx,async pullChanges(...args) {
+    const response = await tx.pullChanges(...args);
+    if (corrupt) corrupt(response.history_delta);
+    if (invalidate) await db.run("DELETE FROM subscription_occurrences WHERE id=1");
+    return response;
+  }}});
+  assert.equal((await engine.syncNow(1)).error,null);
+  const initial = await proof();
+  await run("UPDATE subscription_occurrences SET expected_amount='2.05' WHERE id=1");
+  await run("DELETE FROM subscription_occurrences WHERE id=2");
+  for (corrupt of [
+    delta=>{delta.base="b".repeat(64);},
+    delta=>{delta.workspace_id=2;},
+    delta=>{delta.rows[0].workspace_id=2;},
+    delta=>{delta.rows[0].subscription_id=2;},
+    delta=>{delta.rows[0].expected_amount="1.001";},
+    delta=>{delta.deleted=[];},
+    delta=>{delta.ids=[1,1];},
+    delta=>{delta.deleted=[1];},
+  ]) {
+    assert.ok((await engine.syncNow(1)).error);
+    assert.deepEqual(await values(),[198,203]);
+    assert.deepEqual(await proof(),initial);
+  }
+  corrupt=null;
+  await db.exec(`CREATE TRIGGER fail_payment_delete BEFORE DELETE ON subscription_occurrences
+    WHEN OLD.id=2 BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END;`);
+  assert.match((await engine.syncNow(1)).error,/synthetic rollback/);
+  assert.deepEqual(await values(),[198,203]);
+  assert.deepEqual(await proof(),initial);
+  await db.exec("DROP TRIGGER fail_payment_delete");
+  now+=299999;
+  await save("patch");
+  paths();
+  const report=await engine.syncNow(1);
+  assert.equal(report.error,null);
+  assert.equal(report.applied,1);
+  assert.equal(d.metrics[0].historyChanged,1);
+  assert.equal(d.metrics[0].historyDeleted,1);
+  assert.deepEqual(paths(),["push_and_pull"]);
+  assert.deepEqual(await values(),[205]);
+  assert.notEqual((await proof()).token,initial.token);
+  assert.equal((await proof()).checkedAt,initial.checkedAt);
+  await check(1,-1.23);
+  now++;
+  assert.equal((await engine.syncNow(1)).error,null);
+  assert.equal(d.metrics[0].historyIds,1);
+  assert.deepEqual(paths(),["pull_changes","sync_live_ids"]);
+  await run("UPDATE subscription_occurrences SET expected_amount='2.12' WHERE id=1");
+  invalidate=true;
+  assert.equal((await engine.syncNow(1)).error,null);
+  assert.deepEqual(paths(),["pull_changes","pull_subscription_occurrences"]);
+  assert.deepEqual(await values(),[212]);
 });

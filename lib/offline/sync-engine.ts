@@ -12,6 +12,7 @@ import {
 } from "./outbox";
 import { addPoolIds, idsToReserve } from "./id-pool";
 import { exactCents } from "./money";
+import { applyPaymentPatch } from "./payment-changes";
 import { historyRead, installHistoryInvalidation, readHistoryToken, writeHistoryToken, type HistoryRead } from "./subscription-history";
 import {
   deleteMirrorRows,
@@ -522,6 +523,7 @@ export class SyncEngine {
       // Una reparación o una operación rechazada pueden haber cambiado los cursores.
       // Revalidar después del envío por si la marca caducó o cambió la copia local durante la petición.
       const initial = attached && page === 0 && !report.rejected && !report.retried &&
+        (!attached.response.history_delta || (sent && sent === attached.sent && attached.response.history_delta.base === sent)) &&
         (!attached.response.history_unchanged || (sent && sent === attached.sent &&
           attached.response.history_token === sent && !attached.response.subscription_history)) &&
         MIRRORED_TABLES.every(table => cursors[table].since === attached.cursors[table].since &&
@@ -571,7 +573,7 @@ export class SyncEngine {
 
       pending = more;
       if (!pending.length) {
-        history = await historyRead(this.db,workspaceId,this.now(),response,sent);
+        history = await historyRead(this.db,workspaceId,this.now(),response,sent,this.transport.historyDeltas);
         complete = true;
         break;
       }
@@ -585,6 +587,11 @@ export class SyncEngine {
   private async pullSubscriptionHistory(workspaceId: number, report: SyncReport, initial: HistoryRead): Promise<void> {
     if (!this.transport.pullSubscriptionOccurrences) return;
     const table = "subscription_occurrences";
+    if (initial.patch && await applyPaymentPatch(this.db, workspaceId, this.now, initial.patch)) {
+      report.pulledRows += initial.patch.changes.rows.length;
+      this.onChange({ kind: "data", tables: [table] });
+      return;
+    }
     const seen = new Set<string>();
     let changed = false;
     let repairing = false;
