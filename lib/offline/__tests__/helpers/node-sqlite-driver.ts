@@ -1,5 +1,5 @@
 /**
- * SQLite en memoria para las pruebas del motor (node:sqlite, incluido en Node ≥ 22.5).
+ * SQLite en memoria o en un archivo temporal para las pruebas del motor (node:sqlite, incluido en Node ≥ 22.5).
  * Sustituye a expo-sqlite, que necesita el teléfono.
  */
 import { serializeDriver, type RawSqlDriver, type SqlDriver, type SqlParam } from "../../sql-driver";
@@ -7,8 +7,8 @@ import { serializeDriver, type RawSqlDriver, type SqlDriver, type SqlParam } fro
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { DatabaseSync } = require("node:sqlite") as { DatabaseSync: new (path: string) => any };
 
-export function createTestDriver(): SqlDriver {
-  const db = new DatabaseSync(":memory:");
+export function createTestDriver(path = ":memory:"): SqlDriver {
+  const db = new DatabaseSync(path);
   const raw: RawSqlDriver = {
     async exec(sql: string) {
       db.exec(sql);
