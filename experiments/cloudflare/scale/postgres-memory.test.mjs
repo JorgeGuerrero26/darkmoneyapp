@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -31,6 +31,19 @@ function memory(id) {
   return result;
 }
 
+const psqlArgs = id => ["exec","-i",id,"psql","-XqAt","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1"];
+
+// Each connection has its own temporary sample table. No TCP ports or host credentials.
+function session(id, input) {
+  return new Promise((resolve, reject) => {
+    const child = execFile("docker", ["--context",context,...psqlArgs(id)],
+      { windowsHide: true, encoding: "utf8", timeout: 180000 },
+      (error, stdout, stderr) => error ? reject(new Error(stderr || error.message)) : resolve(stdout));
+    child.stdin.on("error", reject);
+    child.stdin.end(input);
+  });
+}
+
 async function preparePostgres(t) {
   const id = docker(["run","-d","--pull=never","--network","none","--memory","500m","--memory-swap","500m",
     "--log-driver","none","-e","POSTGRES_PASSWORD","postgres:16-alpine","-c","shared_buffers=64MB",
@@ -39,7 +52,7 @@ async function preparePostgres(t) {
   t.after(()=>docker(["rm","-fv",id]));
   function sql(input) {
     try {
-      return docker(["exec","-i",id,"psql","-XqAt","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1"],{ input });
+      return docker(psqlArgs(id),{ input });
     } catch (e) { throw Error(e.stderr || e.message); }
   }
   for (let i=0;i<120;i++) {
@@ -150,7 +163,8 @@ test("PostgreSQL 16 with 500 MiB, paired incremental reads at the same snapshot"
   t.diagnostic(JSON.stringify({before,after:memory(id),results}));
 });
 
-for (const parents of [1,100]) test(`PostgreSQL 16 with 500 MiB, versioned subscription history across ${parents} parents`,async t => {
+for (const [parents, clients] of [[1,1],[100,1],[100,7]]) test(
+  `PostgreSQL 16 with 500 MiB, versioned subscription history across ${parents} parents and ${clients} clients`, async t => {
   const {id,sql} = await preparePostgres(t);
   sql(await migration("20261231160000_pull_changes_delta.sql"));
   sql(await migration("20261231164600_subscription_history_versions.sql"));
@@ -162,8 +176,10 @@ for (const parents of [1,100]) test(`PostgreSQL 16 with 500 MiB, versioned subsc
     INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(${parents+1},'2024-01-01',999.99);
     VACUUM ANALYZE subscription_occurrences;`);
   const before = memory(id);
-  const results = JSON.parse(sql(`${asUser}
-    CREATE TEMP TABLE samples(versioned boolean, elapsed double precision, bytes int);
+  const start = clients > 1 ? Number(sql("select extract(epoch from clock_timestamp()) + 4;")) : 0;
+  const sessions = await Promise.all(Array.from({ length: clients }, async (_, client) =>
+    JSON.parse(await session(id, `${asUser}
+    CREATE TEMP TABLE samples(versioned boolean, elapsed double precision, bytes int, started_at timestamptz);
     DO $$
     DECLARE
       cursors jsonb; original jsonb; fast jsonb; marker text; response jsonb;
@@ -182,9 +198,10 @@ for (const parents of [1,100]) test(`PostgreSQL 16 with 500 MiB, versioned subsc
           jsonb_array_length(original#>'{tables,movements,rows}') IS DISTINCT FROM 1 THEN
         RAISE EXCEPTION 'Invalid initial history';
       END IF;
+      PERFORM pg_sleep_until(to_timestamp(${start}));
       FOR i IN 1..101 LOOP
         FOR j IN 1..2 LOOP
-          versioned := (i%2=0) = (j=1);
+          versioned := ((i+${client})%2=0) = (j=1);
           started := clock_timestamp();
           IF versioned THEN
             response := public.pull_changes_with_history(1,cursors,NULL,1000,marker);
@@ -194,7 +211,7 @@ for (const parents of [1,100]) test(`PostgreSQL 16 with 500 MiB, versioned subsc
             original := response;
           END IF;
           elapsed_ms := extract(epoch FROM clock_timestamp()-started)*1000;
-          IF i>1 THEN INSERT INTO samples VALUES(versioned,elapsed_ms,octet_length(response::text)); END IF;
+          IF i>1 THEN INSERT INTO samples VALUES(versioned,elapsed_ms,octet_length(response::text),started); END IF;
         END LOOP;
         IF (fast->>'history_token') IS DISTINCT FROM marker OR (fast->>'history_unchanged') IS DISTINCT FROM 'true'
            OR fast ? 'subscription_history' OR (fast-'history_token'-'history_unchanged') IS DISTINCT FROM (original-'subscription_history')
@@ -203,12 +220,23 @@ for (const parents of [1,100]) test(`PostgreSQL 16 with 500 MiB, versioned subsc
         END IF;
       END LOOP;
     END $$;
-    SELECT json_agg(r ORDER BY versioned) FROM (
-      SELECT versioned,count(*) n,sum(bytes) bytes,percentile_cont(.5) WITHIN GROUP (ORDER BY elapsed) AS median,
-             percentile_disc(.95) WITHIN GROUP (ORDER BY elapsed) AS p95
-      FROM samples GROUP BY versioned
-    ) r;`));
-  assert.deepEqual(results.map(r=>[r.versioned,r.n]),[[false,100],[true,100]]);
+    SELECT json_build_object('pid',pg_backend_pid(),
+      'first',extract(epoch from min(started_at)), 'last',extract(epoch from max(started_at)),
+      'rows',json_agg(json_build_array(versioned,elapsed,bytes))) FROM samples;`))));
+  assert.equal(new Set(sessions.map(s => s.pid)).size, clients);
+  const overlapSeconds = Math.min(...sessions.map(s => s.last)) - Math.max(...sessions.map(s => s.first));
+  assert.ok(overlapSeconds > 0, "Measured session windows must overlap");
+  const results = [false,true].map(versioned => {
+    const samples = sessions.flatMap(s => {
+      const rows = s.rows.filter(([v]) => v === versioned);
+      assert.equal(rows.length, 100);
+      return rows;
+    });
+    const elapsed = samples.map(row => row[1]).sort((a,b) => a-b);
+    const n = elapsed.length;
+    return { versioned, n, bytes: samples.reduce((sum,row) => sum+row[2],0),
+      median: (elapsed[n/2-1] + elapsed[n/2])/2, p95: elapsed[Math.ceil(n*0.95)-1] };
+  });
   assert.ok(results[1].bytes < results[0].bytes);
   const after = memory(id);
   const initial = JSON.parse(sql(`${asUser}
@@ -223,5 +251,5 @@ for (const parents of [1,100]) test(`PostgreSQL 16 with 500 MiB, versioned subsc
       jsonb_build_object('since','${new Date(initial.since).toISOString()}'::timestamptz)),ARRAY[]::text[],1000,
       '${initial.history_token}') #> '{subscription_history,rows}'`));
   assert.deepEqual(edit.map(r=>[r.id,r.expected_amount]),[[1,"19.36"]]);
-  t.diagnostic(JSON.stringify({parents,before,after,results}));
+  t.diagnostic(JSON.stringify({parents,clients,overlapSeconds,before,after,results}));
 });
