@@ -177,7 +177,7 @@ async function insertMovement(ctx, op, plan) {
     if (previous.signature != null && previous.signature !== digest) return { results:failure([op],"invalid_op") };
     const replay = previous.signature != null;
     const results = [decode(replay ? previous : saved.results[0], replay)];
-    return { results, changes:plan?.finish(pages) };
+    return { results, changes:plan?.finish(pages,results[0]) };
   } catch (err) {
     // A different operation may refer to the same client key. After rollback,
     // the general path compares every financial field and records an exact noop.

@@ -94,7 +94,10 @@ function cursorBase(cursor) {
 
 function changePage(table, page, base, limit, floor) {
   const rows = page.slice(0, limit).map(row => normalize(table, row));
-  const more = page.length > limit;
+  return pageResult(rows, page.length > limit, base, floor);
+}
+
+function pageResult(rows, more, base, floor) {
   const last = rows.at(-1);
   const since = last?.updated_at ?? base.since;
   const next = !more && since < floor ? { since: floor, after_id: 0 }
@@ -131,10 +134,47 @@ export async function read(ctx, path, body) {
 export function planChanges(ctx,body) {
   check(body.include_history === true && object(body.cursors) && id(body.limit) && body.limit <= 1000);
   const time = Date.now();
-  return planRead(ctx,body,false,utc(new Date(time-120000).toISOString()),utc(new Date(time).toISOString()));
+  return planRead(ctx,body,false,utc(new Date(time-120000).toISOString()),utc(new Date(time).toISOString()),ctx.confirmProbe);
 }
 
-function planRead(ctx,body,live,floor,server_time) {
+// Only a fresh, standalone insert can use its receipt as the sole changed
+// row. Probe every requested index AFTER that insert in the same batch.
+// If anything else changed, omit the attached read: SyncEngine will fetch a
+// complete page with its original cursors and revalidate the history marker.
+function confirmationProbe(ctx,names,bases,rowId,sent,floor,server_time) {
+  const args = [ctx.ws,ctx.uid,sent];
+  const probes = names.map(table => {
+    const {since,after} = bases[table];
+    args.push(since,after);
+    const own = table === "workspace_financial_goals" ? " AND t.user_id=m.user_id" : "";
+    if (table === "movements") args.push(rowId);
+    const skip = table === "movements" ? " AND t.id<>?" : "";
+    return `NOT EXISTS(SELECT 1 FROM ${table} t WHERE t.workspace_id=m.workspace_id
+      AND (t.updated_at,t.id)>(?,?)${own}${skip})`;
+  });
+  const statement = ctx.sql(`SELECT 1 AS current_snapshot FROM workspace_members m
+    JOIN subscription_history_versions v USING(workspace_id,user_id)
+    WHERE m.workspace_id=? AND m.user_id=? AND v.version=? AND ${probes.join(" AND ")}`,...args);
+  return {
+    statements:[statement],
+    finish([probe],receipt) {
+      const row = receipt?.row;
+      if (!probe.results[0]?.current_snapshot || receipt?.replayed || receipt?.status !== "applied" ||
+          row?.id !== rowId || row.workspace_id !== ctx.ws) return;
+      const tables = {};
+      for (const table of names) {
+        const base = bases[table];
+        const changed = table === "movements" && (row.updated_at > base.since ||
+          (row.updated_at === base.since && row.id > base.after));
+        // decode() has already normalized the receipt, including JSON fields.
+        tables[table] = pageResult(changed ? [row] : [],false,base,floor);
+      }
+      return {server_time,tables,history_unchanged:true,history_token:sent};
+    },
+  };
+}
+
+function planRead(ctx,body,live,floor,server_time,probe=false) {
   const { limit, cursors = {} } = body;
   const names = body.tables;
   check(Array.isArray(names) && names.length > 0 && names.length <= direct.length);
@@ -151,6 +191,12 @@ function planRead(ctx,body,live,floor,server_time) {
   const history = versioned || (body.include_history && cursors[child]?.since != null) ? cursorBase(cursors[child]) : null;
   const sent = versioned && history.since ? body.history_token : null;
   const deltas = !!(sent && body.history_deltas && ctx.historyDeltas && limit>=16);
+  const bases = {};
+  if (!live) for (const table of names) bases[table] = cursorBase(cursors[table]);
+  const rowId = body.ops?.[0]?.row_id;
+  if (probe && sent && id(rowId) && names.includes("movements") && names.every(t => bases[t].since)) {
+    return confirmationProbe(ctx,names,bases,rowId,sent,floor,server_time);
+  }
   const statements = [];
   if (versioned) {
     statements.push(ctx.sql(`SELECT v.version FROM workspace_members m
@@ -161,7 +207,6 @@ function planRead(ctx,body,live,floor,server_time) {
   else statements.push(ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid));
   if (deltas) statements.push(recentPayments(ctx,sent));
   const offset = statements.length;
-  const bases = {};
   for (const table of names) {
     const own = table === "workspace_financial_goals";
     // Keep each query scoped even if membership is revoked before the batch.
@@ -172,7 +217,6 @@ function planRead(ctx,body,live,floor,server_time) {
       statements.push(compact(table) ? movementBlocks(ctx) : ctx.sql("SELECT t.id FROM " + scope + " ORDER BY t.id", ...params));
       continue;
     }
-    bases[table] = cursorBase(cursors[table]);
     const { since, after } = bases[table];
     statements.push(ctx.sql(`SELECT t.* FROM ${scope}
       AND (t.updated_at,t.id)>(?,?) ORDER BY t.updated_at,t.id LIMIT ?`, ...params, since, after, limit + 1));

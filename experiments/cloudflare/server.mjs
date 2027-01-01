@@ -1,7 +1,7 @@
 import { local } from "./local.mjs";
 import { installHistoryVersions, migrate } from "./schema.mjs";
 
-export async function server({ legacyFixture = false, verify, accountsOnly = false, historyDeltas = false, historyVersions = historyDeltas } = {}) {
+export async function server({ legacyFixture = false, verify, accountsOnly = false, confirmProbe = false, historyDeltas = false, historyVersions = historyDeltas } = {}) {
   const env = await local(["access", "columns", "values", "read", "schema", "write", "id-ranges"], `
     import { api, check } from "./access.mjs";
     import { planChanges, read } from "./read.mjs";
@@ -13,6 +13,7 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
       }
       ctx.historyVersions = ${historyVersions === true};
       ctx.historyDeltas = ${historyDeltas === true};
+      ctx.confirmProbe = ${confirmProbe === true};
       if (path === "push_and_pull") return encodeLiveIds(path,body,await write(ctx,"push_batch",body,planChanges(ctx,body)));
       if (["reserve_ids","reserve_id_blocks","push_batch"].includes(path)) return write(ctx,path,body);
       return encodeLiveIds(path,body,await read(ctx,path,body));

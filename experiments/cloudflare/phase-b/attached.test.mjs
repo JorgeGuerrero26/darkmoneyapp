@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import "tsx/cjs";
 import { server } from "../server.mjs";
+import { direct } from "../columns.mjs";
 import { httpTransport } from "./http-control.mjs";
 
 const require = createRequire(import.meta.url);
@@ -19,9 +20,9 @@ const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const fields = { source_account_id:1, source_amount:1.23, movement_type:"expense",
   status:"posted", occurred_at:"2026-01-01T00:00:00Z" };
 
-async function setup(t,historyVersions=false,historyDeltas=false,idRanges=false) {
+async function setup(t,historyVersions=false,historyDeltas=false,idRanges=false,confirmProbe=false) {
   const userId = randomUUID(), auth = "Bearer " + randomUUID();
-  const d = await server({historyVersions,historyDeltas,verify: h => h === auth ? userId : null});
+  const d = await server({historyVersions,historyDeltas,confirmProbe,verify: h => h === auth ? userId : null});
   t.after(d.close);
   await d.addMember(1,userId);
   await d.db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'private')").run();
@@ -372,4 +373,89 @@ test("a concurrent offline insert survives compact reconciliation and is confirm
   assert.equal(report.error,null);
   assert.equal(report.applied,1);
   await check(100,-123);
+});
+
+test("confirmation probe returns the exact page, respects personal goals and never trusts a replay",async t=>{
+  const {d,tx,userId}=await setup(t,true,true,true,true);
+  const op={workspace_id:1,op_id:randomUUID(),kind:"insert",row_id:71,table:"movements",
+    fields:{...fields,metadata:{labels:["one","two"]},client_dedupe_key:"probe"}};
+  const run=(query,...args)=>d.db.prepare(query).bind(...args).run();
+  await run("insert into workspace_financial_goals(workspace_id,user_id,monthly_savings_target) values(1,?,'31.41')",randomUUID());
+  await run("insert into movements(workspace_id,source_account_id,movement_type,occurred_at) values(2,2,'expense','2025-01-01T00:00:00Z')");
+  const initial=await tx.pullChanges(1,{},direct,100);
+  const cursors=Object.fromEntries(direct.map(name=>[name,initial.tables[name].next]));
+  cursors.subscription_occurrences=initial.subscription_history.next;
+  const token=initial.history_token;
+  const confirm=(input=op,base=cursors,proof=token)=>tx.pushMovementAndPull(input,base,direct,100,proof);
+  await assert.rejects(confirm(op,{...cursors,accounts:{since:"bad"}}),/400/);
+  const reply=await confirm();
+  assert.equal(d.metrics.at(-1).queries,5);
+  assert.equal(d.metrics.at(-1).dbCalls,1);
+  assert.equal(reply.changes.history_unchanged,true);
+  assert.deepEqual(reply.changes.tables.movements.rows,[reply.results[0].row]);
+  assert.deepEqual(reply.results[0].row.metadata,op.fields.metadata);
+  const control=await tx.pullChanges(1,cursors,direct,100,token);
+  for(const name of direct) {
+    const page=reply.changes.tables[name];
+    assert.deepEqual(page.rows,control.tables[name].rows);
+    assert.equal(page.has_more,control.tables[name].has_more);
+    if(page.rows.length) assert.deepEqual(page.next,control.tables[name].next);
+    else assert.ok(page.next.since<=control.tables[name].next.since);
+  }
+  const replay=await confirm();
+  assert.equal(replay.results[0].replayed,true);
+  assert.equal(replay.changes,undefined);
+  const mismatch=await confirm({...op,fields:{...fields,source_amount:"3.99"}});
+  assert.equal(mismatch.results[0].code,"invalid_op");
+  assert.equal(mismatch.changes,undefined);
+  const current={...cursors,movements:control.tables.movements.next};
+  await run("insert into workspace_financial_goals(workspace_id,user_id,monthly_savings_target) values(1,?,'22.01')",userId);
+  const changed=await confirm({...op,op_id:randomUUID(),row_id:72,fields},current);
+  assert.equal(changed.results[0].status,"applied");
+  assert.equal(changed.changes,undefined);
+  const goals=(await tx.pullChanges(1,current,direct,100,token)).tables.workspace_financial_goals.rows;
+  assert.deepEqual(goals.map(r=>r.user_id),[userId]);
+  await run("delete from workspace_members where user_id=?",userId);
+  await assert.rejects(confirm(),/403/);
+  await assert.rejects(confirm({...op,row_id:73,op_id:randomUUID(),fields}),/403/);
+  assert.equal((await d.db.prepare("select count(*) n from movements where workspace_id=1").first()).n,2);
+});
+
+test("probe misses preserve pending pages, changed payments and lost responses",async t=>{
+  const {d,db,tx,save,check,paths}=await setup(t,true,true,true,true);
+  const run=query=>d.db.prepare(query).run();
+  await run("insert into subscriptions(workspace_id,name,amount,frequency,next_due_date) values(1,'one','1.98','monthly','2026-01-01')");
+  await run("insert into subscription_occurrences(subscription_id,due_date,expected_amount) values(1,'2026-01-01','1.98')");
+  let lose=false,now=Date.now();
+  const engine=new SyncEngine({db,now:()=>now,transport:{...tx,async pushMovementAndPull(...args){
+    const reply=await tx.pushMovementAndPull(...args);
+    if(lose) { lose=false; throw Error("Network request failed"); }
+    return reply;
+  }}});
+  assert.equal((await engine.syncNow(1)).error,null);
+  paths();
+  for(const [i,sql] of [
+    null,
+    "update accounts set name='updated' where id=1",
+    "update subscription_occurrences set expected_amount='2.03' where id=1",
+    "insert into movements(id,workspace_id,source_account_id,source_amount,status,movement_type,occurred_at) values(1001,1,1,'2.00','posted','expense','2026-01-01T00:00:00Z')",
+  ].entries()) {
+    if(sql) await run(sql);
+    await save("probe-"+i);
+    const report=await engine.syncNow(1);
+    assert.equal(report.error,null);
+    assert.equal(report.applied,1);
+    assert.equal(d.metrics[0].queries,5);
+    assert.deepEqual(paths(),i===0?["push_and_pull"]:["push_and_pull","pull_changes"]);
+    if(i===1) assert.equal(JSON.parse((await db.get("select data from accounts where id=1")).data).name,"updated");
+    if(i===2) assert.equal((await db.get("select money_cents from subscription_occurrences")).money_cents,203);
+  }
+  await check(5,-6.92);
+  await save("lost-probe");
+  lose=true;
+  assert.equal((await engine.syncNow(1)).retried,1);
+  assert.equal(await countOutbox(db),1);
+  now+=60000;
+  assert.equal((await engine.syncNow(1)).applied,1);
+  await check(6,-8.15);
 });
