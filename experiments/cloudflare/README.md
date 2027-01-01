@@ -75,6 +75,13 @@ node --test experiments/cloudflare/scale/periodic-reconciliation.test.mjs
 node --test --test-name-pattern="100 partial|100 compact" experiments/cloudflare/scale/worker-ledger.test.mjs
 ```
 
+El [ensayo de confirmación con cambios simultáneos](../../docs/cloudflare/confirmacion-agrupada.md) alterna PostgreSQL con dos bases D1 independientes. `combinedPages` agrupa las consultas del Worker de prueba y `compactConfirm` solicita el formato reducido en el adaptador HTTP. Ambas opciones quedan desactivadas por defecto. Ejecutar desde la raíz y sin otros ensayos durante la medición. Para la segunda serie, repetir el último comando con bases nuevas.
+
+```sh
+node --test --test-concurrency=1 experiments/cloudflare/confirmation.test.mjs experiments/cloudflare/read.test.mjs experiments/cloudflare/phase-b/attached.test.mjs
+node --test experiments/cloudflare/scale/confirmation-probe.test.mjs
+```
+
 Para repetir la lectura de historial independiente con 10.000 pagos ficticios se puede usar PowerShell desde la raíz. El primer recorrido pasa de 12 páginas de 50 pagos a 10 páginas de 1.000 como en el móvil. Las dos series de tiempos mantienen 100 repeticiones y límite de 50. Se registra el tamaño de la lista de identificadores y los bytes de las respuestas HTTP en ambos motores.
 
 ```powershell

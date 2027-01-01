@@ -30,6 +30,8 @@ El p95 del ciclo bajó un 84,96 % en PGlite y un 72,32 % en D1 frente a sus prop
 
 ## Guardado y confirmación
 
+La [comparación posterior de confirmaciones](confirmacion-agrupada.md) mide también qué ocurre cuando cambia una cuenta o un pago en cada alta. Usa dos bases D1 independientes y el control PGlite en cada serie.
+
 [Prueba de escritura](../../experiments/cloudflare/scale/worker-ledger.test.mjs) con bases nuevas de igual tamaño para cada variante. Se alternó el orden de los motores. En cada serie se guardaron 100 gastos y se repitió cada clave de deduplicación. A mitad de la serie se modificó un pago y se borró otro. Se exigió una confirmación por alta, cola vacía y coincidencia de movimientos, importes, fechas de vencimiento y saldos con PostgreSQL. La prueba por intervalos incluye también las políticas experimentales en PGlite. Tiempos en ms, mediana / p95.
 
 |Motor y variante|Guardado local|Confirmación|Enviados (B)|Recibidos (B)|
