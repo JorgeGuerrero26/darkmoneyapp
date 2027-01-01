@@ -4,6 +4,8 @@
 
 **Mantener PostgreSQL como único escritor.** La nueva ruta reduce de tres a una las peticiones para confirmar un movimiento con la copia local al día. Con 100 movimientos iniciales, la última medición dio un p95 de 26,079 ms en D1 y 14,107 ms en PostgreSQL. Para mejorar un 30 % frente a ese control se necesitarían como máximo 9,875 ms. La ventaja observada con el historial grande requiere otro control que use la [versión del historial](historial-suscripciones.md).
 
+El [ensayo posterior con versiones en ambos motores](versiones-worker.md) repite las confirmaciones y comprueba por separado las ediciones, bajas, vencimientos y revocaciones. Es la referencia para decidir si se alcanza el objetivo.
+
 ## Cambios y compatibilidad
 
 1. [Alta individual](../../experiments/cloudflare/write.mjs) en `49ceae3e`. Un lote D1 comprueba el permiso y el recibo, avanza la revisión del espacio, inserta el movimiento y registra el resultado. Los disparadores de la base comprueban las referencias al mismo espacio. Si falla el recibo, se revierte todo. El reloj avanza por microsegundos incluso si dos escrituras coinciden. Las operaciones de grupo conservan sus comprobaciones ordenadas.

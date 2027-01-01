@@ -48,6 +48,15 @@ node --test experiments/cloudflare/phase-b/attached.test.mjs
 node --test experiments/cloudflare/scale/worker-ledger.test.mjs
 ```
 
+Para la [comparación con versiones en ambos motores](../../docs/cloudflare/versiones-worker.md), ejecutar en serie los siguientes comandos desde la raíz. Se conservan los dos controles con lista completa. El último ensayo mide las ediciones, las bajas, la caducidad y la revocación sin mezclar sus tiempos con los de un alta de movimiento. El servidor y el transporte de pruebas usan la opción `historyVersions`. Omitirla conserva el comportamiento anterior.
+
+```sh
+node --test experiments/cloudflare/history-versions.test.mjs
+node --test --test-name-pattern="attached changes|versioned attached" experiments/cloudflare/phase-b/performance.test.mjs
+node --test experiments/cloudflare/scale/worker-ledger.test.mjs
+node --test experiments/cloudflare/scale/worker-history.test.mjs
+```
+
 Para repetir la lectura de historial independiente con 10.000 pagos ficticios se puede usar PowerShell desde la raíz. El primer recorrido pasa de 12 páginas de 50 pagos a 10 páginas de 1.000 como en el móvil. Las dos series de tiempos mantienen 100 repeticiones y límite de 50. Se registra el tamaño de la lista de identificadores y los bytes de las respuestas HTTP en ambos motores.
 
 ```powershell
