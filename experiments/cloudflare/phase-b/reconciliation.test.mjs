@@ -48,6 +48,10 @@ test("both HTTP adapters reconcile the exact scoped ID sets with old and new cli
   const tx=pg.transportFor(user);
   await configureHistory(pg,user,tx,true,true);
   await configureReconciliation(pg);
+  const {rows:[rpc]}=await pg.admin.query(`select proconfig from pg_proc
+    where oid='public.pull_changes_delta(bigint,jsonb,text[],integer,boolean)'::regprocedure`);
+  assert.ok(rpc.proconfig.includes("plan_cache_mode=force_custom_plan"));
+  assert.equal((await pg.admin.query("show plan_cache_mode")).rows[0].plan_cache_mode,"auto");
   const pgOrigin=await pgListener(t,tx,auth);
   await pg.admin.exec(`insert into subscriptions(workspace_id) values(1),(2);
     insert into movements(workspace_id,movement_type,occurred_at)
