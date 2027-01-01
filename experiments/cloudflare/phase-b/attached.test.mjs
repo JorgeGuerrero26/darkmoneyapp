@@ -19,13 +19,13 @@ const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const fields = { source_account_id:1, source_amount:1.23, movement_type:"expense",
   status:"posted", occurred_at:"2026-01-01T00:00:00Z" };
 
-async function setup(t,historyVersions=false,historyDeltas=false) {
+async function setup(t,historyVersions=false,historyDeltas=false,idRanges=false) {
   const userId = randomUUID(), auth = "Bearer " + randomUUID();
   const d = await server({historyVersions,historyDeltas,verify: h => h === auth ? userId : null});
   t.after(d.close);
   await d.addMember(1,userId);
   await d.db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'private')").run();
-  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true,historyVersions,historyDeltas});
+  const tx = httpTransport(d.origin,auth,d.metrics,{includeHistory:true,attached:true,historyVersions,historyDeltas,idRanges});
   const db = createTestDriver();
   t.after(() => db.close());
   const save = key => createMovementLocal(db,{workspaceId:1,userId,fields:{...fields,client_dedupe_key:key}});
@@ -341,4 +341,35 @@ test("a WAL mirror reopened offline catches up through 16 changes and reconciles
   assert.deepEqual(reply.subscription_history.live_ids,[1]);
   assert.deepEqual(await amounts(),[426]);
   assert.equal(await countOutbox(db),0);
+});
+
+test("a concurrent offline insert survives compact reconciliation and is confirmed once",async t=>{
+  const {d,tx,db,save,check}=await setup(t,true,true,true);
+  await d.db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<100)
+    INSERT INTO movements(workspace_id,movement_type,status,occurred_at,source_account_id,source_amount)
+      SELECT 1,'expense','posted','2026-01-01T00:00:00Z',1,'1.23' FROM seq`).run();
+  let concurrent=false,saved;
+  const engine=new SyncEngine({db,transport:{...tx,async liveIds(...args) {
+    const live=await tx.liveIds(...args);
+    if(concurrent) {
+      assert.equal(d.metrics.at(-1).ranges,2);
+      saved=await save("pending-while-reading");
+      assert.ok(saved && !live.movements.includes(saved.id));
+      concurrent=false;
+    }
+    return live;
+  }}});
+  assert.equal((await engine.syncNow(1)).error,null);
+  await check(100,-123);
+  await d.db.prepare("DELETE FROM movements WHERE id=7").run();
+  concurrent=true;
+  assert.equal((await engine.syncNow(1,{forceReconcile:true})).error,null);
+  assert.equal(await countOutbox(db),1);
+  assert.equal(await db.get("SELECT id FROM movements WHERE id=7"),null);
+  assert.equal((await db.get("SELECT source_cents FROM movements WHERE id=?",[saved.id])).source_cents,123);
+  assert.equal((await save("pending-while-reading")).id,saved.id);
+  const report=await engine.syncNow(1);
+  assert.equal(report.error,null);
+  assert.equal(report.applied,1);
+  await check(100,-123);
 });
