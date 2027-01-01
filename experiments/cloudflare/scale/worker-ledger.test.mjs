@@ -103,24 +103,26 @@ async function compareLedgers(pg,d,clients) {
 test("100 attached confirmations with 100k movements and 10k payments", t => measure(t,false));
 test("100 versioned confirmations with 100k movements and 10k payments", t => measure(t,true));
 
-async function measure(t,historyVersions) {
+test("100 partial confirmations with 100k movements and 10k payments", t => measure(t,true,true));
+
+async function measure(t,historyVersions,historyDeltas=false) {
   const pg = await createTestServer();
   t.after(pg.close);
   const userId = randomUUID(), auth = "Bearer " + randomUUID();
-  const d = await server({historyVersions,verify:h=>h===auth ? userId : null});
+  const d = await server({historyVersions,historyDeltas,verify:h=>h===auth ? userId : null});
   t.after(d.close);
   for (const lab of [pg,d]) await lab.addMember(1,userId);
   await seedBoth(pg,d);
   assert.equal((await d.db.prepare("SELECT description FROM movements WHERE id=1").first()).description,"synthetic-1");
   const tx = pg.transportFor(userId);
-  await configureHistory(pg,userId,tx,historyVersions);
+  await configureHistory(pg,userId,tx,historyVersions,historyDeltas);
   const pgOrigin = await pgListener(t,tx,auth);
   const clients = [];
   for (const [backend,origin] of [["PG",pgOrigin],["D1",d.origin]]) {
     const db = createTestDriver();
     t.after(()=>db.close());
     const metrics = [];
-    const transport = httpTransport(origin,auth,metrics,{includeHistory:true,attached:true,historyVersions});
+    const transport = httpTransport(origin,auth,metrics,{includeHistory:true,attached:true,historyVersions,historyDeltas});
     delete transport.reserveIdBlocks;
     const engine = new SyncEngine({db,transport});
     const full = await engine.syncNow(1);
@@ -166,11 +168,13 @@ async function measure(t,historyVersions) {
       assert.equal(metrics.at(-1).path,"push_and_pull");
       const sample = metrics.at(-1);
       const reuse = historyVersions && i!==50;
-      assert.equal(sample.historyIds,reuse ? undefined : i<50 ? history : history-1);
+      assert.equal(sample.historyIds,reuse || historyDeltas ? undefined : i<50 ? history : history-1);
+      assert.equal(sample.historyChanged,historyDeltas && i===50 ? 1 : undefined);
+      assert.equal(sample.historyDeleted,historyDeltas && i===50 ? 1 : undefined);
       if (historyVersions) assert.equal(sample.historyUnchanged,reuse);
       if (client.backend === "D1") {
         assert.equal(sample.dbCalls,1);
-        if (reuse) assert.ok(sample.read<1000,String(sample.read));
+        if (reuse || historyDeltas) assert.ok(sample.read<1000,String(sample.read));
       }
       if (i===50) {
         assert.equal((await db.get("SELECT money_cents FROM subscription_occurrences WHERE id=1")).money_cents,1936);
@@ -188,7 +192,7 @@ async function measure(t,historyVersions) {
     const ids = metrics.reduce((sum,row)=>sum+(row.historyIds ?? 0),0);
     const reused = metrics.filter(row=>row.historyUnchanged).length;
     assert.equal(reused,historyVersions ? count-1 : 0);
-    t.diagnostic(JSON.stringify({backend,count,historyVersions,ids,reused,save:stats(save),confirm:stats(confirm),...totals}));
+    t.diagnostic(JSON.stringify({backend,count,historyVersions,historyDeltas,ids,reused,save:stats(save),confirm:stats(confirm),...totals}));
   }
   await compareLedgers(pg,d,clients);
 }

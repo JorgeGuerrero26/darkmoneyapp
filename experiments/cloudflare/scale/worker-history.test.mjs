@@ -12,11 +12,14 @@ const { createTestDriver } = require("../../../lib/offline/__tests__/helpers/nod
 const { SyncEngine } = require("../../../lib/offline/sync-engine.ts");
 const { countOutbox } = require("../../../lib/offline/outbox.ts");
 
-test("100 paired stable reads, edits, deletions, expirations and revocations with versioned history", async t => {
+test("100 paired stable reads, edits, deletions, expirations and revocations with versioned history", t => measure(t,false));
+test("100 paired stable reads, edits, deletions, expirations and revocations with partial payments", t => measure(t,true));
+
+async function measure(t,historyDeltas) {
   const pg = await createTestServer();
   t.after(pg.close);
   const user = randomUUID(), auth = "Bearer "+randomUUID();
-  const d = await server({historyVersions:true,verify:h=>h===auth ? user : null});
+  const d = await server({historyVersions:true,historyDeltas,verify:h=>h===auth ? user : null});
   t.after(d.close);
   for (const lab of [pg,d]) await lab.addMember(1,user);
   await pg.admin.exec(`INSERT INTO subscriptions(workspace_id) VALUES(1),(2);
@@ -33,7 +36,7 @@ test("100 paired stable reads, edits, deletions, expirations and revocations wit
   };
   await both("INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount) VALUES(2,'2024-01-01','99.99')");
   const tx = pg.transportFor(user);
-  await configureHistory(pg,user,tx,true);
+  await configureHistory(pg,user,tx,true,historyDeltas);
   const pgOrigin = await pgListener(t,tx,auth);
   const clients = [];
   let now = Date.now();
@@ -41,7 +44,7 @@ test("100 paired stable reads, edits, deletions, expirations and revocations wit
     const db = createTestDriver();
     t.after(()=>db.close());
     const metrics = [];
-    const transport = httpTransport(origin,auth,metrics,{historyVersions:true});
+    const transport = httpTransport(origin,auth,metrics,{historyVersions:true,historyDeltas});
     delete transport.reserveIdBlocks;
     const engine = new SyncEngine({db,transport,now:()=>now});
     for (let i=0;i<2;i++) assert.equal((await engine.syncNow(1)).error,null);
@@ -78,7 +81,14 @@ test("100 paired stable reads, edits, deletions, expirations and revocations wit
         assert.equal(report.rejected+report.retried+report.review,0);
         assert.equal(metrics[before].path,"pull_changes");
         assert.equal(metrics[before].historyUnchanged,action==="stable");
-        assert.equal(metrics[before].historyIds,action==="stable" ? undefined : payments);
+        const partial = historyDeltas && (action==="edit" || action==="delete");
+        assert.equal(metrics[before].historyIds,partial || action==="stable" ? undefined : payments);
+        assert.equal(metrics[before].historyChanged,partial ? Number(action==="edit") : undefined);
+        assert.equal(metrics[before].historyDeleted,partial ? Number(action==="delete") : undefined);
+        if (partial && c.backend==="D1") {
+          assert.equal(metrics[before].dbCalls,1);
+          assert.ok(metrics[before].read<1000,String(metrics[before].read));
+        }
         assert.equal(metrics.length-before,action==="expire" ? 2 : 1);
         if (action==="expire") assert.equal(metrics.at(-1).path,"sync_live_ids");
         assert.equal((await db.get("SELECT money_cents FROM subscription_occurrences WHERE id=1")).money_cents,cents);
@@ -93,8 +103,10 @@ test("100 paired stable reads, edits, deletions, expirations and revocations wit
       assert.deepEqual(keys,[1,...Array.from({length:payments-1},(_,i)=>10002-payments+i)]);
       assert.equal(times.length,100);
       times.sort((a,b)=>a-b);
-      t.diagnostic(JSON.stringify({backend,action,n:100,median:+((times[49]+times[50])/2).toFixed(3),
-        p95:+times[94].toFixed(3),received:metrics.reduce((n,m)=>n+m.received,0)}));
+      t.diagnostic(JSON.stringify({backend,action,historyDeltas,n:100,median:+((times[49]+times[50])/2).toFixed(3),
+        p95:+times[94].toFixed(3),received:metrics.reduce((n,m)=>n+m.received,0),
+        ids:metrics.reduce((n,m)=>n+(m.historyIds ?? 0),0),
+        read:backend==="D1" && action!=="revoke" ? metrics.reduce((n,m)=>n+m.read,0) : undefined}));
     }
   }
   // Payment changes during revocation cannot be hidden by a stale local proof.
@@ -104,4 +116,4 @@ test("100 paired stable reads, edits, deletions, expirations and revocations wit
     assert.equal((await c.engine.syncNow(1)).error,null);
     assert.equal((await c.db.get("SELECT money_cents FROM subscription_occurrences WHERE id=1")).money_cents,2636);
   }
-});
+}
