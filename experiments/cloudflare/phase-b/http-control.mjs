@@ -5,6 +5,11 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { decodeLiveIds, encodeLiveIds } from "../id-ranges.mjs";
 
+// Installed only on demand in a disposable PGlite fixture.
+export async function configureReconciliation(pg) {
+  await pg.admin.exec(await readFile(new URL("./reconcile-policies.sql",import.meta.url),"utf8"));
+}
+
 // Install the same PostgreSQL control in the small and large paired tests.
 export async function configureHistory(pg,userId,tx,versioned,deltas=false) {
   const migrations = ["20261231160000_pull_changes_delta.sql"];
