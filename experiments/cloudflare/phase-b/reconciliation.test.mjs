@@ -100,7 +100,7 @@ test("D1 blocks keep empty membership, exact bucket boundaries, version reuse an
   assert.deepEqual((await page()).live_ids,[]);
   await d.db.prepare(`insert into subscriptions(workspace_id,name,amount,frequency,next_due_date)
     values(1,'fixture','19.29','monthly','2025-01-01'),(1,'empty','22.99','monthly','2025-01-01')`).run();
-  const ids=[1,16383,16384,16385,32768,2**40+1,Number.MAX_SAFE_INTEGER];
+  const ids=[1,16383,16384,16385,32768,262144,262145,2**40+1,Number.MAX_SAFE_INTEGER];
   for(const [i,id] of ids.entries()){
     await d.db.prepare("insert into movements(id,workspace_id,movement_type,occurred_at) values(?,1,'expense','2025-01-01T00:00:00Z')").bind(id).run();
     await d.db.prepare("insert into subscription_occurrences(id,subscription_id,due_date,expected_amount) values(?,1,?,'19.29')")

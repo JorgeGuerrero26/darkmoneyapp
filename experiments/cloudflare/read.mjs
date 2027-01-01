@@ -2,29 +2,39 @@ import { child, direct } from "./columns.mjs";
 import { check, id, object, member } from "./access.mjs";
 import { normalize, utc } from "./values.mjs";
 
-// An integer primary key occupies exactly one slot in a 16K bucket. Even
-// dense, 16-digit IDs fit in < 280 KB per JSON block. GROUP BY preserves
-// the distinction between no matching member and an empty LEFT JOIN.
-function idQuery(from, compact, ordered = false) {
-  if (!compact) return "SELECT t.id FROM " + from + (ordered ? " ORDER BY t.id" : "");
-  return "SELECT json_group_array(t.id) FILTER (WHERE t.id IS NOT NULL) AS id_block FROM " +
-    from + " GROUP BY (t.id >> 14)";
+// Seek the first visible ID with the existing (workspace_id,id) index.
+// Each range admits <=16K distinct keys, even at the 16-digit safe limit.
+// Cap the number of probes for sparse IDs and read the tail as ordinary
+// rows. GROUP BY on an expression would scan a second, temporary table.
+function movementBlocks({sql, ws, uid}) {
+  return sql(`WITH RECURSIVE scope AS MATERIALIZED (
+      SELECT workspace_id AS ws,
+        (SELECT id FROM movements WHERE workspace_id=m.workspace_id ORDER BY id LIMIT 1) AS first_id,
+        (SELECT id FROM movements WHERE workspace_id=m.workspace_id ORDER BY id DESC LIMIT 1) AS last_id
+      FROM workspace_members m WHERE m.workspace_id=? AND m.user_id=?
+    ), blocks(ws,lo,last_id,n) AS (
+      SELECT ws,first_id,last_id,1 FROM scope WHERE first_id IS NOT NULL
+      UNION ALL SELECT ws,lo+16384,last_id,n+1 FROM blocks WHERE n<16 AND lo+16384<=last_id
+    )
+    SELECT (SELECT json_group_array(id) FROM movements WHERE workspace_id=b.ws
+      AND id BETWEEN b.lo AND b.lo+16383) AS id_block, NULL AS id FROM blocks b
+    UNION ALL
+    SELECT NULL,t.id FROM scope s CROSS JOIN movements t
+      WHERE t.workspace_id=s.ws AND t.id>=s.first_id+262144`,ws,uid);
 }
 
-function readIds(rows, ordered = false) {
-  if (rows[0]?.id_block === undefined && ordered) return rows.map(r => r.id);
+function movementIds(rows) {
   const ids = [];
   for (const row of rows) {
-    if (row.id_block !== undefined) {
-      for (const value of JSON.parse(row.id_block)) ids.push(value);
-    } else if (row.id != null) ids.push(row.id);
+    if (row.id_block == null) ids.push(row.id);
+    else for (const value of JSON.parse(row.id_block)) ids.push(value);
   }
   return ids.sort((a,b) => a-b);
 }
 
 // Each statement enforces membership in the same D1 batch. The outer joins
 // distinguish an authorized empty history (null ID) from denied access (no rows).
-function historyStatements({ sql, ws, uid }, base, limit, token = null, deltas = false, compact = false) {
+function historyStatements({ sql, ws, uid }, base, limit, token = null, deltas = false) {
   const { since, after } = base;
   // Uncorrelated lookup: a valid proof skips the ID list and both index ranges.
   const match = deltas ? ` OR EXISTS(SELECT 1 FROM json_each(v.recent) WHERE value->>'base'=?)` : "";
@@ -39,10 +49,10 @@ function historyStatements({ sql, ws, uid }, base, limit, token = null, deltas =
     CROSS JOIN subscription_occurrences t ON t.subscription_id=s.id
     WHERE ${scope}`;
   return [
-    sql(idQuery(`workspace_members m
+    sql(`SELECT t.id FROM workspace_members m
       LEFT JOIN subscriptions s ON s.workspace_id=m.workspace_id
       LEFT JOIN subscription_occurrences t ON t.subscription_id=s.id
-      WHERE ${scope}`, compact), ...args),
+      WHERE ${scope}`, ...args),
     after === 0
       ? sql(`${page} AND t.updated_at>=? ORDER BY t.updated_at,t.id LIMIT ?`, ...args, since, limit + 1)
       : sql(`${page} AND t.updated_at=? AND t.id>?
@@ -70,7 +80,7 @@ function recentPayments({ sql, ws, uid }, sent) {
 
 function historyPage([active, changes], base, limit, floor) {
   check(active.results.length, 403);
-  const live_ids = readIds(active.results);
+  const live_ids = active.results.filter(r => r.id != null).map(r => r.id).sort((a,b) => a-b);
   return { ...changePage(child, changes.results, base, limit, floor), live_ids };
 }
 
@@ -108,7 +118,7 @@ export async function read(ctx, path, body) {
   if (nested || live) check(body.history_token === undefined && body.history_deltas === undefined);
   if (nested) {
     const base = cursorBase(body.cursor);
-    const results = await ctx.db.batch(historyStatements(ctx, base, limit, null, false, body.id_ranges === true));
+    const results = await ctx.db.batch(historyStatements(ctx, base, limit));
     const page = historyPage(results, base, limit, floor);
     return { ...page, server_time };
   }
@@ -130,6 +140,7 @@ function planRead(ctx,body,live,floor,server_time) {
   check(Array.isArray(names) && names.length > 0 && names.length <= direct.length);
   check(new Set(names).size === names.length && names.every(t => direct.includes(t)));
   const tables = {};
+  const compact = table => live && table === "movements" && body.id_ranges === true;
   // Cold starts and older clients keep the separate history endpoint. The live-ID
   // query also tells us whether the caller still belongs to this workspace.
   const requested = body.history_token !== undefined;
@@ -146,7 +157,7 @@ function planRead(ctx,body,live,floor,server_time) {
       JOIN subscription_history_versions v USING(workspace_id,user_id)
       WHERE m.workspace_id=? AND m.user_id=?`,ctx.ws,ctx.uid));
   }
-  if (history) statements.push(...historyStatements(ctx,history,limit,sent,deltas,body.id_ranges === true));
+  if (history) statements.push(...historyStatements(ctx,history,limit,sent,deltas));
   else statements.push(ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid));
   if (deltas) statements.push(recentPayments(ctx,sent));
   const offset = statements.length;
@@ -158,7 +169,7 @@ function planRead(ctx,body,live,floor,server_time) {
       + (own ? " AND t.user_id=?" : "");
     const params = own ? [ctx.ws,ctx.uid,ctx.uid] : [ctx.ws,ctx.uid];
     if (live) {
-      statements.push(ctx.sql(idQuery(scope,table === "movements" && body.id_ranges === true,true), ...params));
+      statements.push(compact(table) ? movementBlocks(ctx) : ctx.sql("SELECT t.id FROM " + scope + " ORDER BY t.id", ...params));
       continue;
     }
     bases[table] = cursorBase(cursors[table]);
@@ -170,7 +181,8 @@ function planRead(ctx,body,live,floor,server_time) {
     check(results[0].results.length, 403);
     for (const [i,table] of names.entries()) {
       const page = results[offset + i].results;
-      tables[table] = live ? readIds(page,true) : changePage(table, page, bases[table], limit, floor);
+      tables[table] = live ? (compact(table) ? movementIds(page) : page.map(r=>r.id))
+        : changePage(table, page, bases[table], limit, floor);
     }
     if (live) return tables;
     const response = { server_time, tables };
