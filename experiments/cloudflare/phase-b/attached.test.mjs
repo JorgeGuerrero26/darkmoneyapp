@@ -459,3 +459,28 @@ test("combined confirmation includes account edits, changed payments and concurr
   assert.equal((await engine.syncNow(1)).applied,1);
   await check(6,-8.15);
 });
+
+test("combined confirmation seeks past 10000 tied timestamps and keeps the next page",async t=>{
+  const {d,tx}=await setup(t,true,true,true,true);
+  const tied="2040-01-01T00:00:00.000001Z";
+  await d.db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10000)
+    INSERT INTO movements(workspace_id,movement_type,occurred_at,updated_at)
+      SELECT 1,'expense',?,? FROM seq`).bind(tied,tied).run();
+  await d.db.prepare(`insert into movements(workspace_id,movement_type,occurred_at,updated_at)
+    values(2,'expense',?,?),(1,'expense',?,'2040-01-01T00:00:00.000002Z')`).bind(tied,tied,tied).run();
+  const op={workspace_id:1,op_id:randomUUID(),kind:"insert",row_id:11000,table:"movements",fields};
+  async function page(cursor) {
+    const reply=await tx.pushMovementAndPull(op,{movements:cursor},["movements"],2,null);
+    assert.ok(d.metrics.at(-1).read<100,String(d.metrics.at(-1).read));
+    assert.equal(reply.results[0].status,"applied");
+    return reply.changes.tables.movements;
+  }
+  const first=await page({since:tied,after_id:9998});
+  assert.deepEqual(first.rows.map(r=>r.id),[9999,10000]);
+  assert.equal(first.has_more,true);
+  assert.deepEqual(first.next,{since:tied,after_id:10000});
+  const last=await page(first.next);
+  assert.deepEqual(last.rows.map(r=>r.id),[10002]);
+  assert.equal(last.has_more,false);
+  assert.deepEqual((await page(last.next)).rows,[]);
+});

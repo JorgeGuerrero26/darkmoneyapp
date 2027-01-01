@@ -145,12 +145,21 @@ function combinedPages(ctx,names,bases,limit,start) {
     const {since,after} = bases[table];
     const projection = pageKeys[table].map(key => 't."' + key + '"').join(",");
     const own = table === "workspace_financial_goals" ? " AND t.user_id=(SELECT user_id FROM member)" : "";
-    args.push(since,after,limit+1);
-    return `SELECT ${start+i} AS slot, payload FROM (
-      SELECT json_array(${projection}) AS payload FROM ${table} t
-      WHERE t.workspace_id=(SELECT workspace_id FROM member)${own}
-        AND (t.updated_at,t.id)>(?,?) ORDER BY t.updated_at,t.id LIMIT ?
-    )`;
+    const select = `SELECT t.* FROM ${table} t WHERE t.workspace_id=(SELECT workspace_id FROM member)${own}`;
+    // A row-value comparison can walk every entry with the cursor timestamp.
+    // Split the index ranges, then apply one limit to their ordered merge.
+    let query;
+    if (after === 0) {
+      args.push(since);
+      query = `${select} AND t.updated_at>=?`;
+    } else {
+      args.push(since,after,since);
+      query = `${select} AND t.updated_at=? AND t.id>? UNION ALL ${select} AND t.updated_at>?`;
+    }
+    args.push(limit+1);
+    return `SELECT ${start+i} AS slot,json_array(${projection}) AS payload FROM (
+      ${query} ORDER BY updated_at,id LIMIT ?
+    ) t`;
   });
   return ctx.sql(`WITH member AS MATERIALIZED (
       SELECT workspace_id,user_id FROM workspace_members WHERE workspace_id=? AND user_id=?
