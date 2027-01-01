@@ -112,8 +112,13 @@ begin
           'expected_amount',p.expected_amount::text) order by i.id) filter(where p.id is not null),'[]'),
         'deleted',coalesce(jsonb_agg(i.id order by i.id) filter(where p.id is null),'[]'))
         into delta from ids i
-        left join public.subscription_occurrences p on p.id=i.id and exists (
-          select 1 from public.subscriptions s where s.id=p.subscription_id and s.workspace_id=ws);
+        -- One unique lookup per ID, even immediately after a bulk import before ANALYZE.
+        left join lateral (
+          select o.* from public.subscription_occurrences o
+          where o.id=i.id and exists (
+            select 1 from public.subscriptions s where s.id=o.subscription_id and s.workspace_id=ws)
+          limit 1
+        ) p on true;
       return changes || jsonb_build_object('history_token',marker,'history_unchanged',false,'history_delta',delta);
     end if;
   end if;

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import "tsx/cjs";
 import { createTestServer } from "../../../lib/offline/__tests__/helpers/pglite-server.ts";
@@ -50,4 +51,34 @@ test("PostgreSQL scopes the last 16 changes to each active membership and preser
   const marker=(await read()).history_token;
   await run("TRUNCATE subscription_occurrences");
   assert.deepEqual((await read(marker)).subscription_history.live_ids,[]);
+});
+
+test("a one-payment edit uses one primary-key lookup with and without fresh PostgreSQL statistics", async t=>{
+  const pg=await createTestServer();
+  t.after(pg.close);
+  const uid=randomUUID(), tx=pg.transportFor(uid);
+  await pg.addMember(1,uid);
+  await pg.admin.exec(`INSERT INTO subscriptions(workspace_id) VALUES(1);
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount)
+      SELECT 1,date '2025-01-01'+i,19.29 FROM generate_series(1,10000) i`);
+  await configureHistory(pg,uid,tx,true,true);
+  // EXPLAIN of the PL/pgSQL wrapper hides the join. Extract the actual SELECT,
+  // binding only its variables and removing the PL/pgSQL assignment.
+  const source=await readFile(new URL("./payment-deltas.sql",import.meta.url),"utf8");
+  const query=source.match(/with ids as \([\s\S]*?;/)?.[0];
+  assert.ok(query);
+  const sql=query.replace("into delta from","from").replace(/\bevents\b/g,"$1::jsonb")
+    .replace(/\bstart_at\b/g,"$2").replace(/\bws\b/g,"$3").replace(/\bproof\b/g,"$4::text");
+  for(const analyzed of [false,true]) {
+    if (analyzed) await pg.admin.exec("ANALYZE subscription_occurrences");
+    const plan=await pg.asUser(uid,()=>pg.db.query("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+sql,
+      [JSON.stringify([{id:1}]),1,1,"fixture"]));
+    const flatten=node=>[node,...(node.Plans??[]).flatMap(flatten)];
+    const nodes=flatten(plan.rows[0]["QUERY PLAN"][0].Plan);
+    const scans=nodes.filter(n=>n["Relation Name"]==="subscription_occurrences");
+    assert.equal(scans.length,1);
+    const [scan]=scans;
+    assert.equal(scan["Index Name"],"subscription_occurrences_pkey");
+    assert.equal(scan["Actual Rows"]*scan["Actual Loops"],1);
+  }
 });
