@@ -84,12 +84,7 @@ test("schema, exact decimals, instants and full scoped download vs local Postgre
   assert.equal((await db.get("SELECT count(*) AS n FROM movements")).n, 2001);
 });
 
-test("strict catalog, all non-empty tables, nullable fields, child scope and cascade", async t => {
-  const d = await server();
-  t.after(d.close);
-  const uid = randomUUID();
-  await d.addMember(1, uid);
-  const tx = d.transportFor(uid);
+async function seedCatalog(d,uid) {
   const values = { workspace_id: 1, user_id: uid, counterparty_id: 1, subscription_id: 1, recurring_income_id: 1,
     status: "active", amount: "90000000000000.1234", currency_code: "PEN", expected_amount: "1.25",
     subscriptions: "1.25", movement_type: "expense", occurred_at: past };
@@ -105,6 +100,16 @@ test("strict catalog, all non-empty tables, nullable fields, child scope and cas
     await d.db.prepare(`INSERT INTO ${table}(${Object.keys(data)}) VALUES(${Object.keys(data).map(() => "?")})`)
       .bind(...Object.values(data)).run();
   }
+  return values;
+}
+
+test("strict catalog, all non-empty tables, nullable fields, child scope and cascade", async t => {
+  const d = await server();
+  t.after(d.close);
+  const uid = randomUUID();
+  await d.addMember(1, uid);
+  const tx = d.transportFor(uid);
+  const values = await seedCatalog(d,uid);
   const { tables } = await tx.pullChanges(1, {}, direct, 1000);
   for (const k of direct) {
     assert.equal(tables[k].rows.length, 1);
@@ -166,4 +171,48 @@ test("joined history is opt-in, paginated and scoped inside the same D1 batch", 
   await assert.rejects(read(ctx,"pull_changes",{cursors,tables,limit:10,include_history:true}), err=>err.status===403);
   assert.equal(revoked,true);
   await assert.rejects(client.liveIds(1,tables), /403/);
+});
+
+test("combined confirmation pages preserve all direct fields, ties and per-table limits in any order",async t=>{
+  const d=await server({combinedPages:true,historyDeltas:true});
+  t.after(d.close);
+  const uid=randomUUID();
+  await d.addMember(1,uid);
+  await seedCatalog(d,uid);
+  const {send}=d.login(uid);
+  const tx=d.transportFor(uid,{historyDeltas:true,historyVersions:true});
+  const op={workspace_id:1,op_id:randomUUID(),table:"movements",kind:"insert",row_id:88,
+    fields:{source_account_id:1,source_amount:"1.23",movement_type:"expense",occurred_at:past,
+      metadata:{labels:["á","a|b"],isTest:true},notes:"line one\nline two"}};
+  const tied="2040-01-01T00:00:00.000123Z";
+  await d.db.prepare(`INSERT INTO accounts(workspace_id,name,updated_at) VALUES
+    (1,'first',?),(1,'second',?),(2,'other',?)`).bind(tied,tied,tied).run();
+  const names=[...direct].reverse();
+  async function compare(cursors,limit) {
+    const response=await send("push_and_pull",{ops:[op],ws:1,include_history:true,history_deltas:true,
+      history_token:null,cursors,tables:names,limit});
+    assert.equal(response.status,200);
+    const {changes}=await response.json();
+    const reference=await tx.pullChanges(1,cursors,names,limit,null);
+    for(const name of names) {
+      const left=changes.tables[name],right=reference.tables[name];
+      assert.deepEqual(left.rows,right.rows,name);
+      assert.equal(left.has_more,right.has_more,name);
+      if(left.has_more || left.rows.length) assert.deepEqual(left.next,right.next,name);
+    }
+    return changes;
+  }
+  const full=await compare({},100);
+  assert.deepEqual(full.tables.movements.rows.at(-1).metadata,op.fields.metadata);
+  assert.ok(names.every(name=>full.tables[name].rows.length));
+  const first=await compare({},1);
+  assert.ok(first.tables.accounts.has_more && first.tables.movements.has_more);
+  assert.equal(first.subscription_history,undefined);
+  const middle=await compare({accounts:first.tables.accounts.next,movements:first.tables.movements.next},1);
+  assert.equal(middle.tables.accounts.rows[0].name,"first");
+  assert.equal(middle.tables.movements.rows[0].id,88);
+  const end=await compare({accounts:middle.tables.accounts.next,movements:middle.tables.movements.next},1);
+  assert.equal(end.tables.accounts.rows[0].name,"second");
+  assert.equal(end.tables.accounts.has_more,false);
+  assert.deepEqual(end.tables.movements.rows,[]);
 });

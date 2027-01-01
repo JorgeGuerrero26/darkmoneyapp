@@ -56,10 +56,9 @@ async function sample(c,input,scenario,i) {
   const cycle=metrics.slice(offset);
   http.push(cycle.reduce((n,r)=>n+r.elapsedMs,0));
   const changed=scenario!=="mixed" || i===50;
-  const missed=backend==="probe" && changed;
-  assert.deepEqual(cycle.map(m=>m.path),missed?["push_and_pull","pull_changes"]:["push_and_pull"]);
+  assert.deepEqual(cycle.map(m=>m.path),["push_and_pull"]);
   if(backend!=="PG") {
-    assert.equal(cycle[0].queries,backend==="probe"?5:21);
+    assert.equal(cycle[0].queries,backend==="combined"?11:21);
     assert.ok(cycle.every(m=>m.dbCalls===1 && m.read<1000));
   }
   if(changed && scenario!=="account") {
@@ -75,8 +74,8 @@ test("compare 100 confirmations per flow with two independent D1 ledgers and Pos
   t.after(pg.close);
   const userId=randomUUID(),auth="Bearer "+randomUUID();
   const workers=[];
-  for(const confirmProbe of [false,true]) {
-    const d=await server({historyDeltas:true,confirmProbe,verify:h=>h===auth?userId:null});
+  for(const combinedPages of [false,true]) {
+    const d=await server({historyDeltas:true,combinedPages,verify:h=>h===auth?userId:null});
     t.after(d.close);
     workers.push(d);
   }
@@ -88,7 +87,7 @@ test("compare 100 confirmations per flow with two independent D1 ledgers and Pos
   await configureReconciliation(pg);
   const pgOrigin=await pgListener(t,tx,auth);
   const clients=[];
-  for(const [backend,origin] of [["PG",pgOrigin],["D1",workers[0].origin],["probe",workers[1].origin]])
+  for(const [backend,origin] of [["PG",pgOrigin],["D1",workers[0].origin],["combined",workers[1].origin]])
     clients.push(await client(t,backend,origin,auth));
   let balance=await verify(pg,clients[0].db,size);
   const change=async sql=>{
@@ -96,7 +95,7 @@ test("compare 100 confirmations per flow with two independent D1 ledgers and Pos
     for(const d of workers) await d.db.prepare(sql).run();
   };
   for(const scenario of ["mixed","account","payment"]) {
-    for(const c of clients) Object.assign(c,{save:[],confirm:[],http:[],metrics:c.metrics});
+    for(const c of clients) Object.assign(c,{save:[],confirm:[],http:[]});
     for(let i=0;i<count;i++) {
       if(scenario==="mixed" && i===50) {
         await change("update subscription_occurrences set expected_amount='19.36' where id=1");

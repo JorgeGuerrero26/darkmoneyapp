@@ -1,4 +1,4 @@
-import { child, direct } from "./columns.mjs";
+import { child, columns, direct } from "./columns.mjs";
 import { check, id, object, member } from "./access.mjs";
 import { normalize, utc } from "./values.mjs";
 
@@ -94,10 +94,7 @@ function cursorBase(cursor) {
 
 function changePage(table, page, base, limit, floor) {
   const rows = page.slice(0, limit).map(row => normalize(table, row));
-  return pageResult(rows, page.length > limit, base, floor);
-}
-
-function pageResult(rows, more, base, floor) {
+  const more = page.length > limit;
   const last = rows.at(-1);
   const since = last?.updated_at ?? base.since;
   const next = !more && since < floor ? { since: floor, after_id: 0 }
@@ -134,47 +131,47 @@ export async function read(ctx, path, body) {
 export function planChanges(ctx,body) {
   check(body.include_history === true && object(body.cursors) && id(body.limit) && body.limit <= 1000);
   const time = Date.now();
-  return planRead(ctx,body,false,utc(new Date(time-120000).toISOString()),utc(new Date(time).toISOString()),ctx.confirmProbe);
+  return planRead(ctx,body,false,utc(new Date(time-120000).toISOString()),utc(new Date(time).toISOString()),ctx.combinedPages);
 }
 
-// Only a fresh, standalone insert can use its receipt as the sole changed
-// row. Probe every requested index AFTER that insert in the same batch.
-// If anything else changed, omit the attached read: SyncEngine will fetch a
-// complete page with its original cursors and revalidate the history marker.
-function confirmationProbe(ctx,names,bases,rowId,sent,floor,server_time) {
-  const args = [ctx.ws,ctx.uid,sent];
-  const probes = names.map(table => {
+// Group only the direct reads of push_and_pull. The allow-listed catalog
+// determines SQL identifiers and column positions. Cursor values, membership
+// and page sizes are parameters. Each branch has its own index seek and limit.
+const pageKeys = Object.fromEntries(direct.map(table => [table,Object.keys(columns[table])]));
+
+function combinedPages(ctx,names,bases,limit,start) {
+  const args = [ctx.ws,ctx.uid];
+  const parts = names.map((table,i) => {
     const {since,after} = bases[table];
-    args.push(since,after);
-    const own = table === "workspace_financial_goals" ? " AND t.user_id=m.user_id" : "";
-    if (table === "movements") args.push(rowId);
-    const skip = table === "movements" ? " AND t.id<>?" : "";
-    return `NOT EXISTS(SELECT 1 FROM ${table} t WHERE t.workspace_id=m.workspace_id
-      AND (t.updated_at,t.id)>(?,?)${own}${skip})`;
+    const projection = pageKeys[table].map(key => 't."' + key + '"').join(",");
+    const own = table === "workspace_financial_goals" ? " AND t.user_id=(SELECT user_id FROM member)" : "";
+    args.push(since,after,limit+1);
+    return `SELECT ${start+i} AS slot, payload FROM (
+      SELECT json_array(${projection}) AS payload FROM ${table} t
+      WHERE t.workspace_id=(SELECT workspace_id FROM member)${own}
+        AND (t.updated_at,t.id)>(?,?) ORDER BY t.updated_at,t.id LIMIT ?
+    )`;
   });
-  const statement = ctx.sql(`SELECT 1 AS current_snapshot FROM workspace_members m
-    JOIN subscription_history_versions v USING(workspace_id,user_id)
-    WHERE m.workspace_id=? AND m.user_id=? AND v.version=? AND ${probes.join(" AND ")}`,...args);
-  return {
-    statements:[statement],
-    finish([probe],receipt) {
-      const row = receipt?.row;
-      if (!probe.results[0]?.current_snapshot || receipt?.replayed || receipt?.status !== "applied" ||
-          row?.id !== rowId || row.workspace_id !== ctx.ws) return;
-      const tables = {};
-      for (const table of names) {
-        const base = bases[table];
-        const changed = table === "movements" && (row.updated_at > base.since ||
-          (row.updated_at === base.since && row.id > base.after));
-        // decode() has already normalized the receipt, including JSON fields.
-        tables[table] = pageResult(changed ? [row] : [],false,base,floor);
-      }
-      return {server_time,tables,history_unchanged:true,history_token:sent};
-    },
-  };
+  return ctx.sql(`WITH member AS MATERIALIZED (
+      SELECT workspace_id,user_id FROM workspace_members WHERE workspace_id=? AND user_id=?
+    ) ${parts.join(" UNION ALL ")}`,...args);
 }
 
-function planRead(ctx,body,live,floor,server_time,probe=false) {
+function splitPages(names,records) {
+  const pages = names.map(()=>[]);
+  for (const {slot,payload} of records) {
+    const keys = pageKeys[names[slot]];
+    const values = JSON.parse(payload);
+    check(keys && Array.isArray(values) && keys.length === values.length);
+    pages[slot].push(Object.fromEntries(keys.map((k,i)=>[k,values[i]])));
+  }
+  // UNION ALL does not promise a global row order.
+  for (const rows of pages) rows.sort((a,b) => a.updated_at === b.updated_at
+    ? a.id-b.id : a.updated_at < b.updated_at ? -1 : 1);
+  return pages;
+}
+
+function planRead(ctx,body,live,floor,server_time,combine=false) {
   const { limit, cursors = {} } = body;
   const names = body.tables;
   check(Array.isArray(names) && names.length > 0 && names.length <= direct.length);
@@ -193,10 +190,6 @@ function planRead(ctx,body,live,floor,server_time,probe=false) {
   const deltas = !!(sent && body.history_deltas && ctx.historyDeltas && limit>=16);
   const bases = {};
   if (!live) for (const table of names) bases[table] = cursorBase(cursors[table]);
-  const rowId = body.ops?.[0]?.row_id;
-  if (probe && sent && id(rowId) && names.includes("movements") && names.every(t => bases[t].since)) {
-    return confirmationProbe(ctx,names,bases,rowId,sent,floor,server_time);
-  }
   const statements = [];
   if (versioned) {
     statements.push(ctx.sql(`SELECT v.version FROM workspace_members m
@@ -207,7 +200,12 @@ function planRead(ctx,body,live,floor,server_time,probe=false) {
   else statements.push(ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid));
   if (deltas) statements.push(recentPayments(ctx,sent));
   const offset = statements.length;
-  for (const table of names) {
+  if (combine) {
+    // D1 permits at most five terms per compound SELECT.
+    for (let i=0;i<names.length;i+=5) {
+      statements.push(combinedPages(ctx,names.slice(i,i+5),bases,limit,i));
+    }
+  } else for (const table of names) {
     const own = table === "workspace_financial_goals";
     // Keep each query scoped even if membership is revoked before the batch.
     const scope = table + " t WHERE t.workspace_id=(SELECT workspace_id FROM workspace_members WHERE workspace_id=? AND user_id=?)"
@@ -223,8 +221,9 @@ function planRead(ctx,body,live,floor,server_time,probe=false) {
   }
   function finish(results) {
     check(results[0].results.length, 403);
+    const pages = combine ? splitPages(names,results.slice(offset).flatMap(result=>result.results)) : null;
     for (const [i,table] of names.entries()) {
-      const page = results[offset + i].results;
+      const page = pages ? pages[i] : results[offset + i].results;
       tables[table] = live ? (compact(table) ? movementIds(page) : page.map(r=>r.id))
         : changePage(table, page, bases[table], limit, floor);
     }

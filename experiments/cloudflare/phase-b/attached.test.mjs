@@ -20,9 +20,9 @@ const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const fields = { source_account_id:1, source_amount:1.23, movement_type:"expense",
   status:"posted", occurred_at:"2026-01-01T00:00:00Z" };
 
-async function setup(t,historyVersions=false,historyDeltas=false,idRanges=false,confirmProbe=false) {
+async function setup(t,historyVersions=false,historyDeltas=false,idRanges=false,combinedPages=false) {
   const userId = randomUUID(), auth = "Bearer " + randomUUID();
-  const d = await server({historyVersions,historyDeltas,confirmProbe,verify: h => h === auth ? userId : null});
+  const d = await server({historyVersions,historyDeltas,combinedPages,verify: h => h === auth ? userId : null});
   t.after(d.close);
   await d.addMember(1,userId);
   await d.db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'private')").run();
@@ -375,7 +375,7 @@ test("a concurrent offline insert survives compact reconciliation and is confirm
   await check(100,-123);
 });
 
-test("confirmation probe returns the exact page, respects personal goals and never trusts a replay",async t=>{
+test("combined pages match the normal read, including personal goals and receipt replay",async t=>{
   const {d,tx,userId}=await setup(t,true,true,true,true);
   const op={workspace_id:1,op_id:randomUUID(),kind:"insert",row_id:71,table:"movements",
     fields:{...fields,metadata:{labels:["one","two"]},client_dedupe_key:"probe"}};
@@ -389,7 +389,7 @@ test("confirmation probe returns the exact page, respects personal goals and nev
   const confirm=(input=op,base=cursors,proof=token)=>tx.pushMovementAndPull(input,base,direct,100,proof);
   await assert.rejects(confirm(op,{...cursors,accounts:{since:"bad"}}),/400/);
   const reply=await confirm();
-  assert.equal(d.metrics.at(-1).queries,5);
+  assert.equal(d.metrics.at(-1).queries,11);
   assert.equal(d.metrics.at(-1).dbCalls,1);
   assert.equal(reply.changes.history_unchanged,true);
   assert.deepEqual(reply.changes.tables.movements.rows,[reply.results[0].row]);
@@ -404,7 +404,7 @@ test("confirmation probe returns the exact page, respects personal goals and nev
   }
   const replay=await confirm();
   assert.equal(replay.results[0].replayed,true);
-  assert.equal(replay.changes,undefined);
+  assert.deepEqual(replay.changes.tables.movements.rows,control.tables.movements.rows);
   const mismatch=await confirm({...op,fields:{...fields,source_amount:"3.99"}});
   assert.equal(mismatch.results[0].code,"invalid_op");
   assert.equal(mismatch.changes,undefined);
@@ -412,7 +412,7 @@ test("confirmation probe returns the exact page, respects personal goals and nev
   await run("insert into workspace_financial_goals(workspace_id,user_id,monthly_savings_target) values(1,?,'22.01')",userId);
   const changed=await confirm({...op,op_id:randomUUID(),row_id:72,fields},current);
   assert.equal(changed.results[0].status,"applied");
-  assert.equal(changed.changes,undefined);
+  assert.deepEqual(changed.changes.tables.workspace_financial_goals.rows.map(r=>r.user_id),[userId]);
   const goals=(await tx.pullChanges(1,current,direct,100,token)).tables.workspace_financial_goals.rows;
   assert.deepEqual(goals.map(r=>r.user_id),[userId]);
   await run("delete from workspace_members where user_id=?",userId);
@@ -421,7 +421,7 @@ test("confirmation probe returns the exact page, respects personal goals and nev
   assert.equal((await d.db.prepare("select count(*) n from movements where workspace_id=1").first()).n,2);
 });
 
-test("probe misses preserve pending pages, changed payments and lost responses",async t=>{
+test("combined confirmation includes account edits, changed payments and concurrent movements",async t=>{
   const {d,db,tx,save,check,paths}=await setup(t,true,true,true,true);
   const run=query=>d.db.prepare(query).run();
   await run("insert into subscriptions(workspace_id,name,amount,frequency,next_due_date) values(1,'one','1.98','monthly','2026-01-01')");
@@ -445,8 +445,8 @@ test("probe misses preserve pending pages, changed payments and lost responses",
     const report=await engine.syncNow(1);
     assert.equal(report.error,null);
     assert.equal(report.applied,1);
-    assert.equal(d.metrics[0].queries,5);
-    assert.deepEqual(paths(),i===0?["push_and_pull"]:["push_and_pull","pull_changes"]);
+    assert.equal(d.metrics[0].queries,11);
+    assert.deepEqual(paths(),["push_and_pull"]);
     if(i===1) assert.equal(JSON.parse((await db.get("select data from accounts where id=1")).data).name,"updated");
     if(i===2) assert.equal((await db.get("select money_cents from subscription_occurrences")).money_cents,203);
   }
