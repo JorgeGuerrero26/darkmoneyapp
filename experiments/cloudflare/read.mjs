@@ -139,31 +139,116 @@ export function planChanges(ctx,body) {
 // and page sizes are parameters. Each branch has its own index seek and limit.
 const pageKeys = Object.fromEntries(direct.map(table => [table,Object.keys(columns[table])]));
 
+function orderedPage(select,{since,after},limit,args,scope=[]) {
+  if (after===0) {
+    args.push(...scope,since,limit+1);
+    return `${select} AND t.updated_at>=? ORDER BY updated_at,id LIMIT ?`;
+  }
+  // A row-value comparison can walk every entry with the cursor timestamp.
+  // Split the index ranges, then apply one limit to their ordered merge.
+  args.push(...scope,since,after,...scope,since,limit+1);
+  return `${select} AND t.updated_at=? AND t.id>? UNION ALL ${select} AND t.updated_at>?
+    ORDER BY updated_at,id LIMIT ?`;
+}
+
+function pageParts(names,bases,limit,start,args,ctx) {
+  return names.map((table,i) => {
+    const projection = pageKeys[table].map(key => 't."' + key + '"').join(",");
+    const personal=table==="workspace_financial_goals";
+    const scope=ctx ? (personal ? [ctx.ws,ctx.uid] : [ctx.ws]) : [];
+    const ws=ctx ? "?" : "(SELECT workspace_id FROM member)";
+    const uid=ctx ? "?" : "(SELECT user_id FROM member)";
+    const own=personal ? " AND t.user_id="+uid : "";
+    const select=`SELECT t.* FROM ${table} t WHERE t.workspace_id=${ws}${own}`;
+    const query=orderedPage(select,bases[table],limit,args,scope);
+    return `SELECT ${start+i} AS slot,json_array(${projection}) AS payload FROM (${query}) t`;
+  });
+}
+
 function combinedPages(ctx,names,bases,limit,start) {
   const args = [ctx.ws,ctx.uid];
-  const parts = names.map((table,i) => {
-    const {since,after} = bases[table];
-    const projection = pageKeys[table].map(key => 't."' + key + '"').join(",");
-    const own = table === "workspace_financial_goals" ? " AND t.user_id=(SELECT user_id FROM member)" : "";
-    const select = `SELECT t.* FROM ${table} t WHERE t.workspace_id=(SELECT workspace_id FROM member)${own}`;
-    // A row-value comparison can walk every entry with the cursor timestamp.
-    // Split the index ranges, then apply one limit to their ordered merge.
-    let query;
-    if (after === 0) {
-      args.push(since);
-      query = `${select} AND t.updated_at>=?`;
-    } else {
-      args.push(since,after,since);
-      query = `${select} AND t.updated_at=? AND t.id>? UNION ALL ${select} AND t.updated_at>?`;
-    }
-    args.push(limit+1);
-    return `SELECT ${start+i} AS slot,json_array(${projection}) AS payload FROM (
-      ${query} ORDER BY updated_at,id LIMIT ?
-    ) t`;
-  });
+  const parts=pageParts(names,bases,limit,start,args);
   return ctx.sql(`WITH member AS MATERIALIZED (
       SELECT workspace_id,user_id FROM workspace_members WHERE workspace_id=? AND user_id=?
     ) ${parts.join(" UNION ALL ")}`,...args);
+}
+
+// A warm confirmation can read the membership and history version once.
+// Each SELECT emits one row at a time, including on a full history repair.
+// No JSON aggregate has to contain an entire table or page.
+// Direct pages use the authenticated workspace and, for personal goals,
+// user ID as bindings. EXISTS gates their union on that exact membership.
+// Negative slots identify history rows independently of SQL result order.
+const versionSlot=-1, activeSlot=-2, historySlot=-3, recentSlot=-4;
+const paymentKeys=Object.keys(columns[child]);
+
+function singleRead(ctx,names,bases,limit,history,sent) {
+  // Check the last payment event first. Only a gap requires walking the log.
+  const args=[sent,ctx.ws,ctx.uid,sent];
+  const projection=paymentKeys.map(k=>'t."'+k+'"').join(",");
+  const select=`SELECT t.* FROM repair m CROSS JOIN subscriptions s
+    CROSS JOIN subscription_occurrences t
+    WHERE s.workspace_id=m.workspace_id AND t.subscription_id=s.id`;
+  const paymentPage=orderedPage(select,history,limit,args);
+  // Keep the five-term compound limit at both nesting levels.
+  const groups=[];
+  for (let i=0;i<names.length;i+=5) {
+    const parts=pageParts(names.slice(i,i+5),bases,limit,i,args,ctx);
+    groups.push(`SELECT * FROM (${parts.join(" UNION ALL ")})`);
+  }
+  check(args.length<=100 && groups.length<=5);
+  return ctx.sql(`WITH member AS MATERIALIZED (
+      SELECT m.workspace_id,m.user_id,v.version,v.recent,? AS sent
+      FROM workspace_members m JOIN subscription_history_versions v USING(workspace_id,user_id)
+      WHERE m.workspace_id=? AND m.user_id=?
+    ), events AS MATERIALIZED (
+      SELECT workspace_id,CASE WHEN json_extract(recent,'$[#-1].base')=sent
+        THEN json_array(json_extract(recent,'$[#-1]')) ELSE recent END AS recent
+      FROM member WHERE version<>sent
+    ), stale AS MATERIALIZED (
+      SELECT workspace_id,recent,(SELECT key FROM json_each(recent) WHERE value->>'base'=?) AS first_event
+      FROM events
+    ), repair AS MATERIALIZED (
+      SELECT workspace_id FROM stale WHERE first_event IS NULL
+    ), changed AS (
+      SELECT DISTINCT s.workspace_id,item.value->>'id' AS changed_id
+      FROM stale s CROSS JOIN json_each(s.recent) item WHERE item.key>=s.first_event
+    )
+    SELECT ${versionSlot} AS slot,version AS payload FROM member
+    UNION ALL SELECT ${activeSlot},t.id FROM repair m
+      LEFT JOIN subscriptions s ON s.workspace_id=m.workspace_id
+      LEFT JOIN subscription_occurrences t ON t.subscription_id=s.id
+    UNION ALL SELECT ${historySlot},json_array(${projection}) FROM (${paymentPage}) t
+    UNION ALL SELECT ${recentSlot},json_array(c.changed_id,${projection})
+      FROM changed c LEFT JOIN subscription_occurrences t ON t.id=c.changed_id AND EXISTS(
+        SELECT 1 FROM subscriptions s WHERE s.id=t.subscription_id AND s.workspace_id=c.workspace_id)
+    UNION ALL SELECT p.slot,p.payload FROM (${groups.join(" UNION ALL ")}) p
+      WHERE EXISTS(SELECT 1 FROM member)`,...args);
+}
+
+function unpackRead(records,ws) {
+  const version=[],active=[],payments=[],recent=[],pages=[];
+  for(const record of records) {
+    const {slot,payload}=record;
+    if(slot>=0) pages.push(record);
+    else if(slot===versionSlot) version.push({version:payload});
+    else if(slot===activeSlot) active.push({id:payload});
+    else {
+      const values=JSON.parse(payload);
+      const changed=slot===recentSlot;
+      check((changed || slot===historySlot) && Array.isArray(values) && values.length===paymentKeys.length+Number(changed));
+      const row=Object.fromEntries(paymentKeys.map((k,i)=>[k,values[i+Number(changed)]]));
+      if(changed) recent.push({...row,changed_id:values[0]});
+      else payments.push({...row,workspace_id:ws});
+    }
+  }
+  payments.sort(compareRows);
+  recent.sort((a,b)=>a.changed_id-b.changed_id);
+  return [version,active,payments,recent,pages].map(results=>({results}));
+}
+
+function compareRows(a,b) {
+  return a.updated_at === b.updated_at ? a.id-b.id : a.updated_at < b.updated_at ? -1 : 1;
 }
 
 function splitPages(names,records) {
@@ -175,8 +260,7 @@ function splitPages(names,records) {
     pages[slot].push(Object.fromEntries(keys.map((k,i)=>[k,values[i]])));
   }
   // UNION ALL does not promise a global row order.
-  for (const rows of pages) rows.sort((a,b) => a.updated_at === b.updated_at
-    ? a.id-b.id : a.updated_at < b.updated_at ? -1 : 1);
+  for (const rows of pages) rows.sort(compareRows);
   return pages;
 }
 
@@ -199,36 +283,42 @@ function planRead(ctx,body,live,floor,server_time,combine=false) {
   const deltas = !!(sent && body.history_deltas && ctx.historyDeltas && limit>=16);
   const bases = {};
   if (!live) for (const table of names) bases[table] = cursorBase(cursors[table]);
+  const joined = combine && deltas && ctx.singleRead;
   const statements = [];
-  if (versioned) {
-    statements.push(ctx.sql(`SELECT v.version FROM workspace_members m
-      JOIN subscription_history_versions v USING(workspace_id,user_id)
-      WHERE m.workspace_id=? AND m.user_id=?`,ctx.ws,ctx.uid));
-  }
-  if (history) statements.push(...historyStatements(ctx,history,limit,sent,deltas));
-  else statements.push(ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid));
-  if (deltas) statements.push(recentPayments(ctx,sent));
-  const offset = statements.length;
-  if (combine) {
-    // D1 permits at most five terms per compound SELECT.
-    for (let i=0;i<names.length;i+=5) {
-      statements.push(combinedPages(ctx,names.slice(i,i+5),bases,limit,i));
+  let offset=4; // unpackRead restores the four history results before the direct pages.
+  if (joined) statements.push(singleRead(ctx,names,bases,limit,history,sent));
+  else {
+    if (versioned) {
+      statements.push(ctx.sql(`SELECT v.version FROM workspace_members m
+        JOIN subscription_history_versions v USING(workspace_id,user_id)
+        WHERE m.workspace_id=? AND m.user_id=?`,ctx.ws,ctx.uid));
     }
-  } else for (const table of names) {
-    const own = table === "workspace_financial_goals";
-    // Keep each query scoped even if membership is revoked before the batch.
-    const scope = table + " t WHERE t.workspace_id=(SELECT workspace_id FROM workspace_members WHERE workspace_id=? AND user_id=?)"
-      + (own ? " AND t.user_id=?" : "");
-    const params = own ? [ctx.ws,ctx.uid,ctx.uid] : [ctx.ws,ctx.uid];
-    if (live) {
-      statements.push(compact(table) ? movementBlocks(ctx) : ctx.sql("SELECT t.id FROM " + scope + " ORDER BY t.id", ...params));
-      continue;
+    if (history) statements.push(...historyStatements(ctx,history,limit,sent,deltas));
+    else statements.push(ctx.sql("SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",ctx.ws,ctx.uid));
+    if (deltas) statements.push(recentPayments(ctx,sent));
+    offset=statements.length;
+    if (combine) {
+      // D1 permits at most five terms per compound SELECT.
+      for (let i=0;i<names.length;i+=5) {
+        statements.push(combinedPages(ctx,names.slice(i,i+5),bases,limit,i));
+      }
+    } else for (const table of names) {
+      const own = table === "workspace_financial_goals";
+      // Keep each query scoped even if membership is revoked before the batch.
+      const scope = table + " t WHERE t.workspace_id=(SELECT workspace_id FROM workspace_members WHERE workspace_id=? AND user_id=?)"
+        + (own ? " AND t.user_id=?" : "");
+      const params = own ? [ctx.ws,ctx.uid,ctx.uid] : [ctx.ws,ctx.uid];
+      if (live) {
+        statements.push(compact(table) ? movementBlocks(ctx) : ctx.sql("SELECT t.id FROM " + scope + " ORDER BY t.id", ...params));
+        continue;
+      }
+      const { since, after } = bases[table];
+      statements.push(ctx.sql(`SELECT t.* FROM ${scope}
+        AND (t.updated_at,t.id)>(?,?) ORDER BY t.updated_at,t.id LIMIT ?`, ...params, since, after, limit + 1));
     }
-    const { since, after } = bases[table];
-    statements.push(ctx.sql(`SELECT t.* FROM ${scope}
-      AND (t.updated_at,t.id)>(?,?) ORDER BY t.updated_at,t.id LIMIT ?`, ...params, since, after, limit + 1));
   }
   function finish(results) {
+    if (joined) results=unpackRead(results[0].results,ctx.ws);
     check(results[0].results.length, 403);
     const pages = combine ? splitPages(names,results.slice(offset).flatMap(result=>result.results)) : null;
     for (const [i,table] of names.entries()) {

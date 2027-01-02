@@ -174,7 +174,7 @@ test("joined history is opt-in, paginated and scoped inside the same D1 batch", 
 });
 
 test("combined confirmation pages preserve all direct fields, ties and per-table limits in any order",async t=>{
-  const d=await server({combinedPages:true,historyDeltas:true});
+  const d=await server({combinedPages:true,historyDeltas:true,singleRead:true});
   t.after(d.close);
   const uid=randomUUID();
   await d.addMember(1,uid);
@@ -188,12 +188,13 @@ test("combined confirmation pages preserve all direct fields, ties and per-table
   await d.db.prepare(`INSERT INTO accounts(workspace_id,name,updated_at) VALUES
     (1,'first',?),(1,'second',?),(2,'other',?)`).bind(tied,tied,tied).run();
   const names=[...direct].reverse();
-  async function compare(cursors,limit) {
+  async function compare(cursors,limit,token=null) {
     const response=await send("push_and_pull",{ops:[op],ws:1,include_history:true,history_deltas:true,
-      history_token:null,cursors,tables:names,limit});
+      history_token:token,cursors,tables:names,limit});
     assert.equal(response.status,200);
     const {changes}=await response.json();
-    const reference=await tx.pullChanges(1,cursors,names,limit,null);
+    if(token) assert.equal(JSON.parse(response.headers.get('x-local-counts')).queries,5);
+    const reference=await tx.pullChanges(1,cursors,names,limit,token);
     for(const name of names) {
       const left=changes.tables[name],right=reference.tables[name];
       assert.deepEqual(left.rows,right.rows,name);
@@ -205,6 +206,9 @@ test("combined confirmation pages preserve all direct fields, ties and per-table
   const full=await compare({},100);
   assert.deepEqual(full.tables.movements.rows.at(-1).metadata,op.fields.metadata);
   assert.ok(names.every(name=>full.tables[name].rows.length));
+  const warm=await compare({subscription_occurrences:full.subscription_history.next},100,full.history_token);
+  assert.equal(warm.history_unchanged,true);
+  assert.deepEqual(warm.tables,full.tables);
   const first=await compare({},1);
   assert.ok(first.tables.accounts.has_more && first.tables.movements.has_more);
   assert.equal(first.subscription_history,undefined);

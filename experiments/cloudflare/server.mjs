@@ -1,7 +1,7 @@
 import { local } from "./local.mjs";
 import { installHistoryVersions, migrate } from "./schema.mjs";
 
-export async function server({ legacyFixture = false, verify, accountsOnly = false, profile = false, batchMovements = false, combinedPages = false, historyDeltas = false, historyVersions = historyDeltas } = {}) {
+export async function server({ legacyFixture = false, verify, accountsOnly = false, profile = false, batchMovements = false, singleRead = false, combinedPages = false, historyDeltas = false, historyVersions = historyDeltas } = {}) {
   const env = await local(["access", "columns", "values", "read", "schema", "write", "id-ranges", "confirmation"], `
     import { api, check } from "./access.mjs";
     import { planChanges, read } from "./read.mjs";
@@ -15,6 +15,7 @@ export async function server({ legacyFixture = false, verify, accountsOnly = fal
       ctx.historyVersions = ${historyVersions === true};
       ctx.historyDeltas = ${historyDeltas === true};
       ctx.combinedPages = ${combinedPages === true};
+      ctx.singleRead = ${singleRead === true};
       ctx.batchMovements = ${batchMovements === true};
       if (path === "push_and_pull") {
         const result = await write(ctx,"push_batch",body,planChanges(ctx,body));

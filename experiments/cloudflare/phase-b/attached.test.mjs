@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import "tsx/cjs";
 import { server } from "../server.mjs";
+import { planChanges } from "../read.mjs";
 import { direct } from "../columns.mjs";
 import { httpTransport } from "./http-control.mjs";
 
@@ -20,9 +21,9 @@ const { countOutbox } = require("../../../lib/offline/outbox.ts");
 const fields = { source_account_id:1, source_amount:1.23, movement_type:"expense",
   status:"posted", occurred_at:"2026-01-01T00:00:00Z" };
 
-async function setup(t,historyVersions=false,historyDeltas=false,idRanges=false,combinedPages=false) {
+async function setup(t,historyVersions=false,historyDeltas=false,idRanges=false,combinedPages=false,singleRead=false) {
   const userId = randomUUID(), auth = "Bearer " + randomUUID();
-  const d = await server({historyVersions,historyDeltas,combinedPages,verify: h => h === auth ? userId : null});
+  const d = await server({historyVersions,historyDeltas,combinedPages,singleRead,verify: h => h === auth ? userId : null});
   t.after(d.close);
   await d.addMember(1,userId);
   await d.db.prepare("INSERT INTO accounts(workspace_id,name) VALUES(1,'fixture'),(2,'private')").run();
@@ -375,91 +376,94 @@ test("a concurrent offline insert survives compact reconciliation and is confirm
   await check(100,-123);
 });
 
-test("combined pages match the normal read, including personal goals and receipt replay",async t=>{
-  const {d,tx,userId}=await setup(t,true,true,true,true);
-  const op={workspace_id:1,op_id:randomUUID(),kind:"insert",row_id:71,table:"movements",
-    fields:{...fields,metadata:{labels:["one","two"]},client_dedupe_key:"probe"}};
-  const run=(query,...args)=>d.db.prepare(query).bind(...args).run();
-  await run("insert into workspace_financial_goals(workspace_id,user_id,monthly_savings_target) values(1,?,'31.41')",randomUUID());
-  await run("insert into movements(workspace_id,source_account_id,movement_type,occurred_at) values(2,2,'expense','2025-01-01T00:00:00Z')");
-  const initial=await tx.pullChanges(1,{},direct,100);
-  const cursors=Object.fromEntries(direct.map(name=>[name,initial.tables[name].next]));
-  cursors.subscription_occurrences=initial.subscription_history.next;
-  const token=initial.history_token;
-  const confirm=(input=op,base=cursors,proof=token)=>tx.pushMovementAndPull(input,base,direct,100,proof);
-  await assert.rejects(confirm(op,{...cursors,accounts:{since:"bad"}}),/400/);
-  const reply=await confirm();
-  assert.equal(d.metrics.at(-1).queries,11);
-  assert.equal(d.metrics.at(-1).echo,true);
-  assert.equal(d.metrics.at(-1).dbCalls,1);
-  assert.equal(reply.changes.history_unchanged,true);
-  assert.deepEqual(reply.changes.tables.movements.rows,[reply.results[0].row]);
-  assert.deepEqual(reply.results[0].row.metadata,op.fields.metadata);
-  const control=await tx.pullChanges(1,cursors,direct,100,token);
-  for(const name of direct) {
-    const page=reply.changes.tables[name];
-    assert.deepEqual(page.rows,control.tables[name].rows);
-    assert.equal(page.has_more,control.tables[name].has_more);
-    if(page.rows.length) assert.deepEqual(page.next,control.tables[name].next);
-    else assert.ok(page.next.since<=control.tables[name].next.since);
-  }
-  const replay=await confirm();
-  assert.equal(replay.results[0].replayed,true);
-  assert.deepEqual(replay.changes.tables.movements.rows,control.tables.movements.rows);
-  const mismatch=await confirm({...op,fields:{...fields,source_amount:"3.99"}});
-  assert.equal(mismatch.results[0].code,"invalid_op");
-  assert.equal(mismatch.changes,undefined);
-  const current={...cursors,movements:control.tables.movements.next};
-  await run("insert into workspace_financial_goals(workspace_id,user_id,monthly_savings_target) values(1,?,'22.01')",userId);
-  const changed=await confirm({...op,op_id:randomUUID(),row_id:72,fields},current);
-  assert.equal(changed.results[0].status,"applied");
-  assert.deepEqual(changed.changes.tables.workspace_financial_goals.rows.map(r=>r.user_id),[userId]);
-  const goals=(await tx.pullChanges(1,current,direct,100,token)).tables.workspace_financial_goals.rows;
-  assert.deepEqual(goals.map(r=>r.user_id),[userId]);
-  await run("delete from workspace_members where user_id=?",userId);
-  await assert.rejects(confirm(),/403/);
-  await assert.rejects(confirm({...op,row_id:73,op_id:randomUUID(),fields}),/403/);
-  assert.equal((await d.db.prepare("select count(*) n from movements where workspace_id=1").first()).n,2);
-});
+for(const singleRead of [false,true]) {
+  const strategy=singleRead?"single read":"combined";
+  test(strategy+" pages match the normal read, including personal goals and receipt replay",async t=>{
+    const {d,tx,userId}=await setup(t,true,true,true,true,singleRead);
+    const op={workspace_id:1,op_id:randomUUID(),kind:"insert",row_id:71,table:"movements",
+      fields:{...fields,metadata:{labels:["one","two"]},client_dedupe_key:"probe"}};
+    const run=(query,...args)=>d.db.prepare(query).bind(...args).run();
+    await run("insert into workspace_financial_goals(workspace_id,user_id,monthly_savings_target) values(1,?,'31.41')",randomUUID());
+    await run("insert into movements(workspace_id,source_account_id,movement_type,occurred_at) values(2,2,'expense','2025-01-01T00:00:00Z')");
+    const initial=await tx.pullChanges(1,{},direct,100);
+    const cursors=Object.fromEntries(direct.map(name=>[name,initial.tables[name].next]));
+    cursors.subscription_occurrences=initial.subscription_history.next;
+    const token=initial.history_token;
+    const confirm=(input=op,base=cursors,proof=token)=>tx.pushMovementAndPull(input,base,direct,100,proof);
+    await assert.rejects(confirm(op,{...cursors,accounts:{since:"bad"}}),/400/);
+    const reply=await confirm();
+    assert.equal(d.metrics.at(-1).queries,singleRead?5:11);
+    assert.equal(d.metrics.at(-1).echo,true);
+    assert.equal(d.metrics.at(-1).dbCalls,1);
+    assert.equal(reply.changes.history_unchanged,true);
+    assert.deepEqual(reply.changes.tables.movements.rows,[reply.results[0].row]);
+    assert.deepEqual(reply.results[0].row.metadata,op.fields.metadata);
+    const control=await tx.pullChanges(1,cursors,direct,100,token);
+    for(const name of direct) {
+      const page=reply.changes.tables[name];
+      assert.deepEqual(page.rows,control.tables[name].rows);
+      assert.equal(page.has_more,control.tables[name].has_more);
+      if(page.rows.length) assert.deepEqual(page.next,control.tables[name].next);
+      else assert.ok(page.next.since<=control.tables[name].next.since);
+    }
+    const replay=await confirm();
+    assert.equal(replay.results[0].replayed,true);
+    assert.deepEqual(replay.changes.tables.movements.rows,control.tables.movements.rows);
+    const mismatch=await confirm({...op,fields:{...fields,source_amount:"3.99"}});
+    assert.equal(mismatch.results[0].code,"invalid_op");
+    assert.equal(mismatch.changes,undefined);
+    const current={...cursors,movements:control.tables.movements.next};
+    await run("insert into workspace_financial_goals(workspace_id,user_id,monthly_savings_target) values(1,?,'22.01')",userId);
+    const changed=await confirm({...op,op_id:randomUUID(),row_id:72,fields},current);
+    assert.equal(changed.results[0].status,"applied");
+    assert.deepEqual(changed.changes.tables.workspace_financial_goals.rows.map(r=>r.user_id),[userId]);
+    const goals=(await tx.pullChanges(1,current,direct,100,token)).tables.workspace_financial_goals.rows;
+    assert.deepEqual(goals.map(r=>r.user_id),[userId]);
+    await run("delete from workspace_members where user_id=?",userId);
+    await assert.rejects(confirm(),/403/);
+    await assert.rejects(confirm({...op,row_id:73,op_id:randomUUID(),fields}),/403/);
+    assert.equal((await d.db.prepare("select count(*) n from movements where workspace_id=1").first()).n,2);
+  });
 
-test("combined confirmation includes account edits, changed payments and concurrent movements",async t=>{
-  const {d,db,tx,save,check,paths}=await setup(t,true,true,true,true);
-  const run=query=>d.db.prepare(query).run();
-  await run("insert into subscriptions(workspace_id,name,amount,frequency,next_due_date) values(1,'one','1.98','monthly','2026-01-01')");
-  await run("insert into subscription_occurrences(subscription_id,due_date,expected_amount) values(1,'2026-01-01','1.98')");
-  let lose=false,now=Date.now();
-  const engine=new SyncEngine({db,now:()=>now,transport:{...tx,async pushMovementAndPull(...args){
-    const reply=await tx.pushMovementAndPull(...args);
-    if(lose) { lose=false; throw Error("Network request failed"); }
-    return reply;
-  }}});
-  assert.equal((await engine.syncNow(1)).error,null);
-  paths();
-  for(const [i,sql] of [
-    null,
-    "update accounts set name='updated' where id=1",
-    "update subscription_occurrences set expected_amount='2.03' where id=1",
-    "insert into movements(id,workspace_id,source_account_id,source_amount,status,movement_type,occurred_at) values(1001,1,1,'2.00','posted','expense','2026-01-01T00:00:00Z')",
-  ].entries()) {
-    if(sql) await run(sql);
-    await save("probe-"+i);
-    const report=await engine.syncNow(1);
-    assert.equal(report.error,null);
-    assert.equal(report.applied,1);
-    assert.equal(d.metrics[0].queries,11);
-    assert.deepEqual(paths(),["push_and_pull"]);
-    if(i===1) assert.equal(JSON.parse((await db.get("select data from accounts where id=1")).data).name,"updated");
-    if(i===2) assert.equal((await db.get("select money_cents from subscription_occurrences")).money_cents,203);
-  }
-  await check(5,-6.92);
-  await save("lost-probe");
-  lose=true;
-  assert.equal((await engine.syncNow(1)).retried,1);
-  assert.equal(await countOutbox(db),1);
-  now+=60000;
-  assert.equal((await engine.syncNow(1)).applied,1);
-  await check(6,-8.15);
-});
+  test(strategy+" confirmation includes account edits, changed payments and concurrent movements",async t=>{
+    const {d,db,tx,save,check,paths}=await setup(t,true,true,true,true,singleRead);
+    const run=query=>d.db.prepare(query).run();
+    await run("insert into subscriptions(workspace_id,name,amount,frequency,next_due_date) values(1,'one','1.98','monthly','2026-01-01')");
+    await run("insert into subscription_occurrences(subscription_id,due_date,expected_amount) values(1,'2026-01-01','1.98')");
+    let lose=false,now=Date.now();
+    const engine=new SyncEngine({db,now:()=>now,transport:{...tx,async pushMovementAndPull(...args){
+      const reply=await tx.pushMovementAndPull(...args);
+      if(lose) { lose=false; throw Error("Network request failed"); }
+      return reply;
+    }}});
+    assert.equal((await engine.syncNow(1)).error,null);
+    paths();
+    for(const [i,sql] of [
+      null,
+      "update accounts set name='updated' where id=1",
+      "update subscription_occurrences set expected_amount='2.03' where id=1",
+      "insert into movements(id,workspace_id,source_account_id,source_amount,status,movement_type,occurred_at) values(1001,1,1,'2.00','posted','expense','2026-01-01T00:00:00Z')",
+    ].entries()) {
+      if(sql) await run(sql);
+      await save("probe-"+i);
+      const report=await engine.syncNow(1);
+      assert.equal(report.error,null);
+      assert.equal(report.applied,1);
+      assert.equal(d.metrics[0].queries,singleRead?5:11);
+      assert.deepEqual(paths(),["push_and_pull"]);
+      if(i===1) assert.equal(JSON.parse((await db.get("select data from accounts where id=1")).data).name,"updated");
+      if(i===2) assert.equal((await db.get("select money_cents from subscription_occurrences")).money_cents,203);
+    }
+    await check(5,-6.92);
+    await save("lost-probe");
+    lose=true;
+    assert.equal((await engine.syncNow(1)).retried,1);
+    assert.equal(await countOutbox(db),1);
+    now+=60000;
+    assert.equal((await engine.syncNow(1)).applied,1);
+    await check(6,-8.15);
+  });
+}
 
 test("combined confirmation seeks past 10000 tied timestamps and keeps the next page",async t=>{
   const {d,tx}=await setup(t,true,true,true,true);
@@ -484,4 +488,95 @@ test("combined confirmation seeks past 10000 tied timestamps and keeps the next 
   assert.deepEqual(last.rows.map(r=>r.id),[10002]);
   assert.equal(last.has_more,false);
   assert.deepEqual((await page(last.next)).rows,[]);
+});
+test("single read repairs expired proofs with exact payment pages, without exposing other workspaces",async t=>{
+  const {d,tx,userId}=await setup(t,true,true,true,true,true);
+  const run=(sql,...values)=>d.db.prepare(sql).bind(...values).run();
+  await run(`INSERT INTO subscriptions(workspace_id,name,amount,frequency,next_due_date)
+    VALUES(1,'first','3.21','monthly','2026-01-01'),(2,'private','7.89','monthly','2026-01-01')`);
+  const initial=await tx.pullChanges(1,{},direct,100);
+  const base=Object.fromEntries(direct.map(name=>[name,initial.tables[name].next]));
+  base.subscription_occurrences=initial.subscription_history.next;
+  const tied="2040-01-01T00:00:00.000001Z";
+  await run(`WITH RECURSIVE days(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM days WHERE i<20)
+    INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount,updated_at)
+      SELECT 1,date('2026-01-01','+'||i||' days'),'3.21',? FROM days`,tied);
+  await run(`INSERT INTO subscription_occurrences(subscription_id,due_date,expected_amount,updated_at)
+    VALUES(2,'2026-01-01','7.89',?)`,tied);
+  const op={workspace_id:1,op_id:randomUUID(),kind:"insert",row_id:1,table:"movements",fields};
+  async function compare(cursors,proof) {
+    const reply=await tx.pushMovementAndPull(op,cursors,direct,16,proof);
+    assert.equal(d.metrics.at(-1).queries,5);
+    const ordinary=await tx.pullChanges(1,cursors,direct,16,proof);
+    const history=reply.changes.subscription_history;
+    assert.deepEqual({...history,server_time:null},{...ordinary.subscription_history,server_time:null});
+    assert.deepEqual(history.live_ids,Array.from({length:20},(_,i)=>i+1));
+    assert.equal(reply.changes.history_token,ordinary.history_token);
+    return reply.changes;
+  }
+  const first=await compare(base,initial.history_token);
+  assert.equal(first.history_token,null);
+  assert.equal(first.subscription_history.has_more,true);
+  assert.equal(first.subscription_history.rows.length,16);
+  const next={...base,subscription_occurrences:first.subscription_history.next};
+  const last=await compare(next,initial.history_token);
+  assert.deepEqual(last.subscription_history.rows.map(r=>r.id),[17,18,19,20]);
+  assert.equal(last.subscription_history.has_more,false);
+  await run("UPDATE subscription_occurrences SET expected_amount='6.54' WHERE id=4");
+  await run("UPDATE subscription_occurrences SET expected_amount='6.55' WHERE id=4");
+  await run("DELETE FROM subscription_occurrences WHERE id=3");
+  const delta=await tx.pushMovementAndPull(op,next,direct,16,last.history_token);
+  const ordinary=await tx.pullChanges(1,next,direct,16,last.history_token);
+  assert.deepEqual(delta.changes.history_delta,ordinary.history_delta);
+  assert.deepEqual(delta.changes.history_delta.ids,[3,4]);
+  assert.deepEqual(delta.changes.history_delta.deleted,[3]);
+  assert.equal(delta.changes.history_delta.rows[0].expected_amount,"6.55");
+  assert.equal(delta.results[0].replayed,true);
+  await run("update workspace_members set role='viewer' where user_id=?",userId);
+  await assert.rejects(tx.pushMovementAndPull(op,next,direct,16,last.history_token),/403/);
+});
+
+test("single read binds every nonzero cursor, seeks past 10000 ties and preserves page boundaries",async t=>{
+  const {d,tx}=await setup(t,true,true,true,true,true);
+  const tied="2040-01-01T00:00:00.000001Z";
+  await d.db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10018)
+    INSERT INTO movements(workspace_id,movement_type,occurred_at,updated_at)
+      SELECT 1,'expense',?,? FROM seq`).bind(tied,tied).run();
+  const token=(await tx.pullChanges(1,{},["accounts"],16)).history_token;
+  const op={workspace_id:1,op_id:randomUUID(),kind:"insert",row_id:11000,table:"movements",fields};
+  const cursors=Object.fromEntries([...direct,"subscription_occurrences"].map(t=>[t,{since:tied,after_id:10000}]));
+  async function pull() {
+    const result=await tx.pushMovementAndPull(op,cursors,direct,16,token);
+    const cost=d.metrics.at(-1);
+    assert.equal(cost.queries,5);
+    assert.equal(cost.dbCalls,1);
+    assert.ok(cost.read<500,String(cost.read));
+    return result.changes;
+  }
+  const first=await pull();
+  assert.equal(first.history_unchanged,undefined);
+  assert.equal(first.tables.movements.has_more,true);
+  assert.deepEqual(first.tables.movements.rows.map(r=>r.id),Array.from({length:16},(_,i)=>10001+i));
+  cursors.movements=first.tables.movements.next;
+  const last=await pull();
+  assert.deepEqual(last.tables.movements.rows.map(r=>r.id),[10017,10018]);
+  assert.equal(last.history_unchanged,true);
+  assert.equal(last.tables.movements.has_more,false);
+});
+
+test("single read rechecks membership at execution, even if prepared while authorized",async t=>{
+  const {d,tx,userId}=await setup(t,true,true,true,true,true);
+  const initial=await tx.pullChanges(1,{},direct,100);
+  const ctx={ws:1,uid:userId,historyVersions:true,historyDeltas:true,combinedPages:true,singleRead:true,
+    sql:(statement,...args)=>d.db.prepare(statement).bind(...args)};
+  const body={tables:direct,cursors:{subscription_occurrences:initial.subscription_history.next},
+    limit:100,include_history:true,history_token:initial.history_token,history_deltas:true};
+  const plan=planChanges(ctx,body);
+  assert.equal(plan.statements.length,1);
+  const before=await d.db.batch(plan.statements);
+  assert.equal(plan.finish(before).tables.accounts.rows[0].name,"fixture");
+  await d.db.prepare("DELETE FROM workspace_members WHERE user_id=?").bind(userId).run();
+  const after=await d.db.batch(plan.statements);
+  assert.deepEqual(after[0].results,[]);
+  assert.throws(()=>plan.finish(after),e=>e.status===403);
 });
