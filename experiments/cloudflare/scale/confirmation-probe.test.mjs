@@ -60,7 +60,7 @@ async function sample(c,input,scenario,i) {
   assert.equal(!!cycle[0].compact,backend!=="D1");
   assert.equal(!!cycle[0].echo,backend!=="D1");
   if(backend!=="PG") {
-    assert.equal(cycle[0].queries,backend==="combined"?11:21);
+    assert.equal(cycle[0].queries,{D1:21,combined:11,single:5}[backend]);
     assert.ok(cycle.every(m=>m.dbCalls===1 && m.read<1000));
   }
   if(changed && scenario!=="account") {
@@ -71,13 +71,14 @@ async function sample(c,input,scenario,i) {
   if(scenario==="account") assert.equal(JSON.parse((await db.get("select data from accounts where id=1")).data).name,"revision-"+i);
 }
 
-test("compare 100 confirmations per flow with two independent D1 ledgers and PostgreSQL", async t=>{
+for(const [baseline,candidate] of [["D1","combined"],["combined","single"]])
+test(candidate+" vs "+baseline+": compare 100 confirmations per flow with two independent D1 ledgers and PostgreSQL", async t=>{
   const pg=await createTestServer();
   t.after(pg.close);
   const userId=randomUUID(),auth="Bearer "+randomUUID();
   const workers=[];
-  for(const combinedPages of [false,true]) {
-    const d=await server({historyDeltas:true,combinedPages,verify:h=>h===auth?userId:null});
+  for(const backend of [baseline,candidate]) {
+    const d=await server({historyDeltas:true,combinedPages:backend!=="D1",singleRead:backend==="single",verify:h=>h===auth?userId:null});
     t.after(d.close);
     workers.push(d);
   }
@@ -89,7 +90,7 @@ test("compare 100 confirmations per flow with two independent D1 ledgers and Pos
   await configureReconciliation(pg);
   const pgOrigin=await pgListener(t,tx,auth);
   const clients=[];
-  for(const [backend,origin] of [["PG",pgOrigin],["D1",workers[0].origin],["combined",workers[1].origin]])
+  for(const [backend,origin] of [["PG",pgOrigin],[baseline,workers[0].origin],[candidate,workers[1].origin]])
     clients.push(await client(t,backend,origin,auth));
   let balance=await verify(pg,clients[0].db,size);
   const change=async sql=>{
@@ -122,9 +123,16 @@ test("compare 100 confirmations per flow with two independent D1 ledgers and Pos
       t.diagnostic(JSON.stringify({scenario,backend,count,save:stats(save),confirm:stats(confirm),http:stats(http),requests:metrics.length,echo:metrics.filter(m=>m.echo).length,...totals}));
       metrics.length=0;
     }
-    assert.equal(costs.combined.written,costs.D1.written);
-    assert.ok(costs.combined.read<costs.D1.read);
-    assert.ok(costs.combined.received<0.65*costs.D1.received);
+    assert.equal(costs[candidate].written,costs[baseline].written);
+    if(candidate==="single") {
+      assert.ok(costs.single.read<costs.combined.read);
+      assert.equal(costs.single.dbCalls,costs.combined.dbCalls);
+      assert.equal(costs.single.sent,costs.combined.sent);
+      assert.equal(costs.single.received,costs.combined.received);
+    } else {
+      assert.ok(costs.combined.read<costs.D1.read);
+      assert.ok(costs.combined.received<0.65*costs.D1.received);
+    }
   }
   await compareLedgers(pg,workers[0],clients,size+3*count,history-1);
   await compareLedgers(pg,workers[1],[],size+3*count,history-1);

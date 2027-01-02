@@ -6,7 +6,7 @@ import "tsx/cjs";
 import { createTestServer } from "../../../lib/offline/__tests__/helpers/pglite-server.ts";
 import { server } from "../server.mjs";
 import { configureHistory, configureReconciliation, httpTransport, pgListener } from "../phase-b/http-control.mjs";
-import { compareLedgers, seedBoth } from "./ledger-fixtures.mjs";
+import { compareLedgers, seedBoth, seedWorker } from "./ledger-fixtures.mjs";
 import { verify } from "./movement-fixtures.mjs";
 import { browserSamples } from "./timed-browser.mjs";
 
@@ -42,9 +42,10 @@ async function nodeClient(t,backend,origin,auth) {
   const db=createTestDriver();
   t.after(()=>db.close());
   const metrics=[];
+  const expectedQueries={D1:11,single:5}[backend];
   const transport=httpTransport(origin,auth,metrics,{historyDeltas:true,idRanges:true,attached:true,compactConfirm:true});
   // The PGlite transport exposes the per-table reservation RPC. Use the
-  // same initialization on both clients, as in confirmation-probe.test.mjs.
+  // same initialization on all clients, as in confirmation-probe.test.mjs.
   delete transport.reserveIdBlocks;
   const clock={};
   const engine=new SyncEngine({db,transport:{...transport,async pushMovementAndPull(...args) {
@@ -72,34 +73,44 @@ async function nodeClient(t,backend,origin,auth) {
     assert.deepEqual(metrics.map(m=>m.path),["push_and_pull"]);
     const m=metrics[0];
     assert.ok(m.compact && m.echo && m.historyUnchanged);
+    if(expectedQueries) assert.equal(m.queries,expectedQueries);
     return {save:stored-start,confirm:end-push,before:clock.sent-push,after:end-clock.returned,
       arrival:m.arrivalMs,decode:m.decodeMs,adapter:clock.returned-clock.sent-m.elapsedMs,timing:m.timing};
   }
-  return {db,transport,origin,engine,backend,sample};
+  return {db,transport,origin,engine,backend,sample,expectedQueries};
 }
 
 test("trace 100 synthetic confirmations per engine from SQLite and two isolated browser queues",async t=>{
   const pg=await createTestServer();
   t.after(pg.close);
   const userId=randomUUID(),auth="Bearer "+randomUUID();
-  const d=await server({profile:true,historyDeltas:true,combinedPages:true,verify:h=>h===auth?userId:null});
-  t.after(d.close);
-  for(const lab of [pg,d]) await lab.addMember(1,userId);
-  await seedBoth(pg,d,size,history);
+  const workers=[];
+  for(const singleRead of [false,true]) {
+    const d=await server({profile:true,historyDeltas:true,combinedPages:true,singleRead,verify:h=>h===auth?userId:null});
+    t.after(d.close);
+    workers.push(d);
+  }
+  for(const lab of [pg,...workers]) await lab.addMember(1,userId);
+  await seedBoth(pg,workers[0],size,history);
+  await seedWorker(workers[1],size,history);
   const tx=pg.transportFor(userId);
   await configureHistory(pg,userId,tx,true,true);
   await configureReconciliation(pg);
   const pgOrigin=await pgListener(t,tx,auth,{profile:true});
-  const clients=[await nodeClient(t,"PG",pgOrigin,auth),await nodeClient(t,"D1",d.origin,auth)];
+  const clients=[await nodeClient(t,"PG",pgOrigin,auth),await nodeClient(t,"D1",workers[0].origin,auth),
+    await nodeClient(t,"single",workers[1].origin,auth)];
   let expected=await verify(pg,clients[0].db,size);
   for(const channel of ["sqlite","chrome","msedge"]) {
     const inputs=Array.from({length:count},(_,i)=>({userId,workspaceId:1,dedupeKey:randomUUID(),
       status:"posted",movementType:"expense",occurredAt:"2025-01-01T12:00:00Z",description:channel+"-"+i,
       sourceAccountId:1,sourceAmount:(100+i)/100,destinationAccountId:null,destinationAmount:null}));
-    let samples=[[],[]],version=process.version;
+    let samples=clients.map(()=>[]),version=process.version;
     if(channel==="sqlite") {
       for(const [i,input] of inputs.entries()) {
-        for(const j of i%2?[1,0]:[0,1]) samples[j].push(await clients[j].sample(input));
+        for(let step=0;step<clients.length;step++) {
+          const j=(i+step)%clients.length;
+          samples[j].push(await clients[j].sample(input));
+        }
       }
     } else {
       ({samples,version}=await browserSamples(channel,clients,auth,inputs));
@@ -114,5 +125,6 @@ test("trace 100 synthetic confirmations per engine from SQLite and two isolated 
       assert.equal((await computeAccountBalances(c.db,1))[0].currentBalance,expected/100);
     }
   }
-  await compareLedgers(pg,d,clients,size+3*count,history);
+  await compareLedgers(pg,workers[0],clients,size+3*count,history);
+  await compareLedgers(pg,workers[1],[],size+3*count,history);
 });

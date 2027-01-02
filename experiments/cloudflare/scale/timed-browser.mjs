@@ -38,7 +38,7 @@ async function pageFor(browser,client,auth,bundle,count) {
   const cursors=Object.fromEntries((await db.all("SELECT table_name,since,after_id FROM sync_cursors WHERE workspace_id=1"))
     .map(({table_name,...cursor})=>[table_name,cursor]));
   const {token}=JSON.parse((await db.get("SELECT value FROM meta WHERE key='subscription_history_proof'")).value);
-  await page.evaluate(({auth,ids,cursors,token})=>{
+  await page.evaluate(({auth,ids,cursors,token,expectedQueries})=>{
     window.confirmOne=async (input,i)=>{
       const {userId,workspaceId}=input;
       const scope={userId,workspaceId};
@@ -76,7 +76,8 @@ async function pageFor(browser,client,auth,bundle,count) {
           cursors[table]=p.next;
         }
         const decoded=performance.now();
-        const {timing}=JSON.parse(res.headers.get("x-local-counts"));
+        const {timing,queries}=JSON.parse(res.headers.get("x-local-counts"));
+        if(expectedQueries && queries!==expectedQueries) throw Error("unexpected query plan");
         sample={arrival:arrival-network,decode:decoded-arrival,network,decoded,timing};
         return m.id;
       };
@@ -89,7 +90,7 @@ async function pageFor(browser,client,auth,bundle,count) {
       const {network,decoded,...measured}=sample;
       return {...measured,save:stored-start,frame:await frame,confirm:end-push,before:network-push,after:end-decoded};
     };
-  },{auth,ids,cursors,token});
+  },{auth,ids,cursors,token,expectedQueries:client.expectedQueries});
   return page;
 }
 
@@ -102,7 +103,8 @@ export async function browserSamples(channel,clients,auth,inputs) {
     const samples=clients.map(()=>[]),pages=[];
     for(const client of clients) pages.push(await pageFor(browser,client,auth,bundle,inputs.length));
     for(const [i,input] of inputs.entries()) {
-      for(const j of i%2?[1,0]:[0,1]) {
+      for(let step=0;step<clients.length;step++) {
+        const j=(i+step)%clients.length;
         samples[j].push(await pages[j].evaluate(([input,i])=>window.confirmOne(input,i),[input,i]));
       }
     }
