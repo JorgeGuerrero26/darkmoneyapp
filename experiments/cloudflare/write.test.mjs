@@ -20,8 +20,8 @@ const group = (...ops) => {
   const group_id = randomUUID();
   return ops.map(o => ({ ...o, group_id, group_size: ops.length }));
 };
-async function setup(t) {
-  const d = await server();
+async function setup(t,options={}) {
+  const d = await server(options);
   t.after(d.close);
   const uid = randomUUID();
   await d.addMember(1, uid, "owner");
@@ -233,4 +233,77 @@ test("simultaneous independent movements use unique ordered revisions and isolat
     assert.equal((await db.prepare("SELECT count(*) n FROM " + table).first()).n,13);
   }
   assert.equal((await db.prepare("SELECT version FROM revisions WHERE ws=1").first()).version,13);
+});
+
+test("independent queue uses bounded batches with ordered receipts and unchanged replay semantics",async t=>{
+  const {a,b,db,metrics,uid}=await setup(t,{batchMovements:true});
+  const ops=Array.from({length:100},(_,i)=>insert("movements",i+1,{...move,client_dedupe_key:"offline-"+i}));
+  const saved=await a.pushBatch(ops);
+  assert.deepEqual(saved.map(r=>r.op_id),ops.map(op=>op.op_id));
+  assert.ok(saved.every((r,i)=>r.status==="applied" && r.row.id===i+1 && r.row.source_amount==="2.50"));
+  assert.ok(saved.every((r,i)=>i===0 || r.row.updated_at>saved[i-1].row.updated_at));
+  assert.equal(metrics.at(-1).dbCalls,10);
+  assert.equal(metrics.at(-1).queries,400);
+  const replay=await b.pushBatch(ops);
+  assert.deepEqual(replay,saved.map(r=>({...r,replayed:true})));
+  assert.equal(metrics.at(-1).written,0);
+  const changed=await b.pushBatch([{...ops[0],fields:{...move,source_amount:"2.51"}},ops[1],insert("movements",101,move)]);
+  assert.equal(changed[0].code,"invalid_op");
+  assert.equal(changed[1].replayed,true);
+  assert.equal(changed[2].status,"applied");
+  await db.prepare("update workspace_members set role='viewer' where user_id=?").bind(uid).run();
+  await assert.rejects(a.pushBatch([ops[0],insert("movements",102,move)]),/403/);
+  for(const table of ["movements","sync_applied_ops"]) assert.equal((await db.prepare("select count(*) n from "+table).first()).n,101);
+  assert.equal((await db.prepare("select version from revisions where ws=1").first()).version,101);
+});
+
+test("one bad insert cannot discard neighbors, turn a conflict into a duplicate or split an atomic group",async t=>{
+  const {a,db}=await setup(t,{batchMovements:true});
+  const key={...move,client_dedupe_key:"same"};
+  const ops=[key,key,{...key,source_amount:"9.99"},{...move,source_account_id:2},move]
+    .map((fields,i)=>insert("movements",i+1,fields));
+  const result=await a.pushBatch(ops);
+  assert.deepEqual(result.map(r=>r.code??r.status),["applied","noop","duplicate","dependency","applied"]);
+  assert.equal(result[1].row_id,1);
+  const pair=group(insert("movements",6,move),insert("movements",7,{...move,source_account_id:2}));
+  const mixed=await a.pushBatch([...pair,insert("movements",8,move)]);
+  assert.deepEqual(mixed.map(r=>r.status),["rejected","rejected","applied"]);
+  await db.prepare(`create trigger stop_receipt before insert on sync_applied_ops
+    when json_extract(new.result,'$.row_id')=10 begin select raise(abort,'CHECK constraint failed'); end`).run();
+  const partial=await a.pushBatch([9,10,11].map(i=>insert("movements",i,move)));
+  assert.deepEqual(partial.map(r=>r.code??r.status),["applied","check_violation","applied"]);
+  const ids=(await db.prepare("select id from movements order by id").all()).results.map(r=>r.id);
+  assert.deepEqual(ids,[1,5,8,9,11]);
+  assert.equal((await db.prepare("select count(*) n from sync_applied_ops").first()).n,6);
+});
+
+test("interrupted or revoked second chunk is retried only with the same receipts after reauthorization",async t=>{
+  const {a,uid,db,addMember}=await setup(t,{batchMovements:true});
+  for (const revoke of [false,true]) {
+    const ops=Array.from({length:12},(_,i)=>insert("movements",(revoke?21:1)+i,move));
+    let calls=0;
+    const ctx={ws:1,uid,batchMovements:true,sql:(statement,...args)=>db.prepare(statement).bind(...args),
+      db:{batch:async statements=>{
+        if(++calls===2) {
+          if(!revoke) throw Error("ambiguous network");
+          await db.prepare("delete from workspace_members where user_id=?").bind(uid).run();
+        }
+        return db.batch(statements);
+      }}};
+    await assert.rejects(write(ctx,"push_batch",{ops}),e=>revoke?e.status===403:/ambiguous/.test(e.message));
+    assert.equal(calls,2);
+    if(revoke) await addMember(1,uid);
+    const retry=await a.pushBatch(ops);
+    assert.ok(retry.every((r,i)=>r.status==="applied" && !!r.replayed===(i<10)));
+  }
+  for(const table of ["movements","sync_applied_ops"]) assert.equal((await db.prepare("select count(*) n from "+table).first()).n,24);
+});
+
+test("linked movements stay on the general path even next to independent inserts",async t=>{
+  const {a,db,metrics}=await setup(t,{batchMovements:true});
+  await db.prepare("INSERT INTO subscriptions(workspace_id,name,amount,frequency,next_due_date) VALUES(1,'fixture','2.50','monthly','2024-02-01')").run();
+  const batch=await a.pushBatch([insert("movements",1,{...move,subscription_id:1}),insert("movements",2,move)]);
+  assert.deepEqual(batch.map(r=>r.status),["applied","applied"]);
+  assert.equal(batch[0].row.subscription_id,1);
+  assert.ok(metrics.at(-1).dbCalls>1);
 });

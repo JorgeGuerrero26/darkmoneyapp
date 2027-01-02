@@ -68,12 +68,16 @@ function assignFields(table, fields, input) {
   return true;
 }
 
-function constraintFailure(ops, err) {
+function constraintCode(err) {
   const message = String(err);
-  if (/FOREIGN KEY|dependency/.test(message)) return failure(ops, "dependency");
-  if (/UNIQUE/.test(message)) return failure(ops, "duplicate");
-  if (/CHECK constraint|NOT NULL/.test(message)) return failure(ops, "check_violation");
+  if (/FOREIGN KEY|dependency/.test(message)) return "dependency";
+  if (/UNIQUE/.test(message)) return "duplicate";
+  if (/CHECK constraint|NOT NULL/.test(message)) return "check_violation";
   throw err;
+}
+
+function constraintFailure(ops,err) {
+  return failure(ops,constraintCode(err));
 }
 
 const cents = value => BigInt(decimal(value, 2).replace(".", ""));
@@ -137,8 +141,8 @@ async function writeState({ sql, ws, uid }, ops) {
 
 // Fast path only for a standalone movement. Use the same field codec and receipt
 // format as commit(). Invalid envelopes still go through its authorized error path.
-async function insertMovement(ctx, op, plan) {
-  const { sql, ws, uid, db } = ctx;
+async function prepareMovement(ctx, op) {
+  const { sql, ws, uid } = ctx;
   const fields = {};
   if (!id(op.row_id) || !object(op.fields) || op.base_updated_at != null) return null;
   try {
@@ -153,8 +157,9 @@ async function insertMovement(ctx, op, plan) {
   const fresh = `${canWrite} AND NOT EXISTS(SELECT 1 FROM sync_applied_ops
     WHERE user_id=? AND workspace_id=? AND op_id=?)`;
   const args = [ws, uid, uid, ws, op.op_id];
-  try {
-    const [prior, , , saved, ...pages] = await db.batch([
+  return {
+    keyed:fields.client_dedupe_key != null,
+    statements:[
       sql(`SELECT o.signature,o.result FROM workspace_members m
         LEFT JOIN sync_applied_ops o ON o.workspace_id=m.workspace_id AND o.user_id=m.user_id AND o.op_id=?
         WHERE m.workspace_id=? AND m.user_id=? AND m.role IN ${writerRoles}`, op.op_id, ws, uid),
@@ -170,20 +175,62 @@ async function insertMovement(ctx, op, plan) {
         SELECT ?,?,?,?,(SELECT json_set(?,'$.row',json_object(${projection}))
           FROM movements WHERE id=? AND workspace_id=?) WHERE ${fresh} RETURNING result`,
         uid, ws, op.op_id, digest, result, op.row_id, ws, ...args),
-      ...(plan?.statements ?? []),
-    ]);
-    const previous = prior.results[0];
-    check(previous,403);
-    if (previous.signature != null && previous.signature !== digest) return { results:failure([op],"invalid_op") };
-    const replay = previous.signature != null;
-    const results = [decode(replay ? previous : saved.results[0], replay)];
-    return { results, changes:plan?.finish(pages) };
+    ],
+    finish(results,offset) {
+      const previous = results[offset].results[0];
+      check(previous,403);
+      if (previous.signature != null && previous.signature !== digest) return failure([op],"invalid_op")[0];
+      const replay = previous.signature != null;
+      return decode(replay ? previous : results[offset+3].results[0],replay);
+    },
+  };
+}
+
+async function insertMovement(ctx,op,plan) {
+  const prepared=await prepareMovement(ctx,op);
+  if (!prepared) return null;
+  try {
+    const batch=await ctx.db.batch([...prepared.statements,...(plan?.statements ?? [])]);
+    const result=prepared.finish(batch,0);
+    const changes=plan && result.status==="applied" ? plan.finish(batch.slice(prepared.statements.length)) : undefined;
+    return {results:[result],changes};
   } catch (err) {
     // A different operation may refer to the same client key. After rollback,
     // the general path compares every financial field and records an exact noop.
-    if (/UNIQUE/.test(String(err)) && fields.client_dedupe_key != null) return null;
+    if (/UNIQUE/.test(String(err)) && prepared.keyed) return null;
     return { results:constraintFailure([op], err) };
   }
+}
+
+// Only independent inserts, never a group, update or dependent operation.
+// Limit the transaction to 40 statements. A constraint rolls the chunk back
+// before its members are resolved in their original order by the general path.
+async function insertQueuedMovements(ctx,ops) {
+  const results=[];
+  const chunkSize=10;
+  for (let start=0;start<ops.length;start+=chunkSize) {
+    const chunk=ops.slice(start,start+chunkSize);
+    const plans=await Promise.all(chunk.map(op=>prepareMovement(ctx,op)));
+    if (plans.every(Boolean)) {
+      let batch;
+      try {
+        batch=await ctx.db.batch(plans.flatMap(p=>p.statements));
+      } catch (err) {
+        // Unknown/ambiguous faults must reach the client, not trigger a local retry.
+        constraintCode(err);
+      }
+      if (batch) {
+        let offset=0;
+        for (const plan of plans) {
+          results.push(plan.finish(batch,offset));
+          offset+=plan.statements.length;
+        }
+        continue;
+      }
+    }
+    for (const op of chunk) results.push((await commit(ctx,[op]))[0]);
+  }
+  return results;
 }
 
 // One optimistic revision per workspace. A failed compare, constraint or receipt aborts the whole D1 batch.
@@ -370,6 +417,11 @@ export async function write(ctx, path, body, plan) {
     // An absent delta means the client has to pull separately.
     const results = await commit(ctx,ops);
     return plan ? { results } : results;
+  }
+  if (ctx.batchMovements && ops.every(op => op.group_id == null && op.table === "movements" &&
+      op.kind === "insert" && op.base_updated_at == null && op.fields?.obligation_id == null &&
+      op.fields?.subscription_id == null && ["income","expense","transfer"].includes(op.fields?.movement_type))) {
+    return insertQueuedMovements(ctx,ops);
   }
   const groups = new Map();
   for (const op of ops) {
