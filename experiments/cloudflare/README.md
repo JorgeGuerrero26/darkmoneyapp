@@ -82,6 +82,8 @@ node --test --test-concurrency=1 experiments/cloudflare/confirmation.test.mjs ex
 node --test experiments/cloudflare/scale/confirmation-probe.test.mjs
 ```
 
+La [lectura conjunta](../../docs/cloudflare/lectura-conjunta.md) compara la ruta de 11 sentencias con la de 5. El servidor de pruebas solo utiliza `singleRead: true` al habilitar también `combinedPages` e `historyDeltas` con una versión del historial, una petición de cambios parciales y límite de al menos 16. El valor predeterminado es `false`. El ensayo anterior ejecuta las dos comparaciones. Para repetir solo la segunda, usar `node --test --test-name-pattern="single vs combined" experiments/cloudflare/scale/confirmation-probe.test.mjs`. El perfil de latencia incluye ahora las dos variantes D1 y PostgreSQL.
+
 El [perfil de confirmación y reconexión](../../docs/cloudflare/latencia-y-reconexion.md) se reproduce con los adaptadores del laboratorio. `profile` mide tiempos internos de respuestas correctas en `push_and_pull`. `batchMovements` permite agrupar hasta diez altas independientes por transacción de D1 en `push_batch`. Ambas están desactivadas por defecto. El cliente solicita `forceReconcile` al reconectar para incluir la revisión de bajas e historial.
 
 El perfil requiere Chrome, Edge y la copia web hermana `../DarkMoney-cloudflare-b`. Ejecutar desde la raíz, sin credenciales y de uno en uno, sin otras pruebas simultáneas. Cada ejecución crea bases locales nuevas. En la comprobación de desconexión se usan únicamente el motor móvil en Node y SQLite.
