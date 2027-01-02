@@ -32,7 +32,7 @@ export async function configureHistory(pg,userId,tx,versioned,deltas=false) {
   });
 }
 
-export async function pgListener(t,tx,authorization) {
+export async function pgListener(t,tx,authorization,{profile=false}={}) {
   const methods = new Map([
     ["/pull_changes", b => b.include_history && tx.pullWithHistory
       ? tx.pullWithHistory(b.ws,b.cursors,b.tables,b.limit,b.history_token,b.history_deltas)
@@ -52,6 +52,8 @@ export async function pgListener(t,tx,authorization) {
     return { results, changes };
   });
   const listener = createServer(async (req,res) => {
+    const trace=profile && req.url==="/push_and_pull";
+    const started=trace ? performance.now() : 0;
     res.setHeader("Cache-Control","private, no-store");
     res.setHeader("Content-Type","application/json");
     try {
@@ -66,9 +68,13 @@ export async function pgListener(t,tx,authorization) {
       }
       const body = JSON.parse(Buffer.concat(chunks).toString());
       if (body.ws !== 1) return res.writeHead(403).end();
+      const before=trace ? performance.now() : 0;
       const result = await methods.get(req.url)(body);
+      const dbMs=trace ? performance.now()-before : 0;
       const response=encodeLiveIds(req.url.slice(1),body,result);
-      res.end(JSON.stringify(req.url==="/push_and_pull" ? packConfirmation(body,response) : response));
+      const data=req.url==="/push_and_pull" ? packConfirmation(body,response) : response;
+      if (trace) res.setHeader("X-Local-Counts",JSON.stringify({timing:{serviceMs:performance.now()-started,dbMs}}));
+      res.end(JSON.stringify(data));
     } catch (error) {
       res.writeHead(error?.code === "42501" ? 403 : 400).end();
     }
@@ -93,6 +99,7 @@ export function httpTransport(origin,authorization,metrics,{ includeHistory, att
       headers:{ "content-type":"application/json",authorization },body });
     const text = await r.text();
     if (!r.ok) throw Error("local status " + r.status);
+    const arrived = performance.now();
     const raw = JSON.parse(text);
     const value = path==="push_and_pull" ? unpackConfirmation(args,raw) : raw;
     const delta = path === "push_and_pull" ? value.changes : value;
@@ -100,7 +107,9 @@ export function httpTransport(origin,authorization,metrics,{ includeHistory, att
     const ranges = wire?.runs?.length;
     decodeLiveIds(path,args,value);
     const elapsedMs = performance.now() - start;
-    metrics.push({ ...JSON.parse(r.headers.get("x-local-counts") ?? "{}"),
+    const counts=JSON.parse(r.headers.get("x-local-counts") ?? "{}");
+    metrics.push({ ...counts,
+      ...(counts.timing ? {arrivalMs:arrived-start,decodeMs:elapsedMs-(arrived-start)} : {}),
       historyChanged:delta?.history_delta?.rows?.length,historyDeleted:delta?.history_delta?.deleted?.length,
       historyUnchanged:delta?.history_unchanged,historyIds:delta?.subscription_history?.live_ids?.length,
       ...(raw.changes?.compact ? {compact:true,echo:raw.changes.compact.echo} : {}),

@@ -45,8 +45,10 @@ async function resources(ctx, path, body) {
   return row;
 }
 
-export function api(sync, accountsOnly = false) {
+export function api(sync, accountsOnly = false, profile = false) {
   return { async fetch(req, env) {
+    const trace = profile && new URL(req.url).pathname === "/push_and_pull";
+    const started = trace ? performance.now() : 0;
     const headers = { "Cache-Control": "private, no-store", "Vary": "Authorization" };
     const reply = (data, status = 200) => Response.json(data, { status, headers });
     try {
@@ -57,6 +59,7 @@ export function api(sync, accountsOnly = false) {
       check(identity.ok, 401);
       const { uid } = await identity.json();
       check(uuid(uid), 401);
+      const authorized = trace ? performance.now() : 0;
       check(req.headers.get("content-type")?.split(";")[0] === "application/json");
       const size = Number(req.headers.get("content-length"));
       // Drain moderately oversize fixtures so the local HTTP peer can receive 413.
@@ -68,7 +71,10 @@ export function api(sync, accountsOnly = false) {
       const path = accountsOnly && route === "functions/v1/pull_changes" ? "pull_changes" : route;
       if (accountsOnly) check(path === "pull_changes",403);
       const totals = { dbCalls: 0, queries: 0, read: 0, written: 0 };
+      // Disposable loopback servers only. No SQL, tokens or row values in timings.
+      let dbMs=0, sqlMs=0;
       const count = result => {
+        if (trace) sqlMs += result.meta.duration;
         totals.queries++;
         totals.read += result.meta.rows_read;
         totals.written += result.meta.rows_written;
@@ -77,7 +83,10 @@ export function api(sync, accountsOnly = false) {
       // One call to the D1 binding can contain multiple SQL statements.
       const execute = async run => {
         totals.dbCalls++;
-        return run();
+        if (!trace) return run();
+        const before=performance.now();
+        try { return await run(); }
+        finally { dbMs+=performance.now()-before; }
       };
       const sql = (query, ...args) => {
         const raw = env.DB.prepare(query).bind(...args);
@@ -88,6 +97,7 @@ export function api(sync, accountsOnly = false) {
       const ctx = { sql, db, uid, ws: body.ws };
       const data = await (["summary", "shared", "get_file", "put_file"].includes(path)
         ? resources(ctx, path, body) : sync(ctx, path, body));
+      if (trace) totals.timing = {serviceMs:performance.now()-started,identityMs:authorized-started,dbMs,sqlMs};
       headers["X-Local-Counts"] = JSON.stringify(totals);
       return reply(data);
     } catch (error) {
