@@ -307,3 +307,23 @@ test("linked movements stay on the general path even next to independent inserts
   assert.equal(batch[0].row.subscription_id,1);
   assert.ok(metrics.at(-1).dbCalls>1);
 });
+
+test("two devices recovering a lost batch reply get one receipt per user and movement",async t=>{
+  const {a,b,db,uid,addMember,transportFor}=await setup(t,{batchMovements:true});
+  const ops=Array.from({length:10},(_,i)=>insert("movements",1+i,{...move,client_dedupe_key:"lost-"+i}));
+  const ctx={ws:1,uid,batchMovements:true,sql:(statement,...args)=>db.prepare(statement).bind(...args),
+    db:{batch:async statements=>{
+      await db.batch(statements);
+      throw Error("lost after commit");
+    }}};
+  await assert.rejects(write(ctx,"push_batch",{ops}),/lost after commit/);
+  const [first,second]=await Promise.all([a.pushBatch(ops),b.pushBatch(ops)]);
+  assert.deepEqual(first,second);
+  assert.ok(first.every((r,i)=>r.replayed && r.row.id===i+1 && r.row.created_by_user_id===uid));
+  const peer=randomUUID();
+  await addMember(1,peer,"member");
+  const own=await transportFor(peer).pushBatch(ops.map(op=>({...op,row_id:op.row_id+10,fields:move})));
+  assert.ok(own.every((r,i)=>!r.replayed && r.row.id===i+11 && r.row.created_by_user_id===peer));
+  for(const table of ["movements","sync_applied_ops"]) assert.equal((await db.prepare("select count(*) n from "+table).first()).n,20);
+  assert.equal((await db.prepare("select version from revisions where ws=1").first()).version,20);
+});
