@@ -80,6 +80,8 @@ Pasaron las cuatro pruebas adicionales de historial y colas de Chrome y Edge, co
 
 Antes de plantear un cambio de escritor, medir con datos ficticios desde iPhone, Android y web el tiempo hasta mostrar el gasto y el tiempo hasta recibir la confirmación. Separar el tiempo de red, la ejecución del Worker, la espera de D1 y la aplicación en SQLite. La columna HTTP local incluye la mayor parte del tiempo, pero no permite distinguir esas causas. No se midió la RAM real de Supabase ni se trasladaron datos reales.
 
+El [ensayo posterior de latencia y reconexión](latencia-y-reconexion.md) separa estas mediciones en el laboratorio y comprueba la recuperación de diez movimientos pendientes.
+
 ## Reproducción
 
 Desde la raíz con las [dependencias de laboratorio](../../experiments/cloudflare/README.md) y una terminal temporal sin credenciales. Ejecutar las dos mediciones consecutivas sin otras pruebas simultáneas. B requiere la copia web de pruebas y Docker local con las imágenes del laboratorio ya descargadas.

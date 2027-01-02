@@ -82,6 +82,16 @@ node --test --test-concurrency=1 experiments/cloudflare/confirmation.test.mjs ex
 node --test experiments/cloudflare/scale/confirmation-probe.test.mjs
 ```
 
+El [perfil de confirmación y reconexión](../../docs/cloudflare/latencia-y-reconexion.md) se reproduce con los adaptadores del laboratorio. `profile` mide tiempos internos de respuestas correctas en `push_and_pull`. `batchMovements` permite agrupar hasta diez altas independientes por transacción de D1 en `push_batch`. Ambas están desactivadas por defecto. El cliente solicita `forceReconcile` al reconectar para incluir la revisión de bajas e historial.
+
+El perfil requiere Chrome, Edge y la copia web hermana `../DarkMoney-cloudflare-b`. Ejecutar desde la raíz, sin credenciales y de uno en uno, sin otras pruebas simultáneas. Cada ejecución crea bases locales nuevas. En la comprobación de desconexión se usan únicamente el motor móvil en Node y SQLite.
+
+```sh
+node --test --test-concurrency=1 experiments/cloudflare/write.test.mjs experiments/cloudflare/phase-b/confirmation-timing.test.mjs
+node --test experiments/cloudflare/scale/confirmation-latency.test.mjs
+node --test experiments/cloudflare/scale/queue-reconnect.test.mjs
+```
+
 Para repetir la lectura de historial independiente con 10.000 pagos ficticios se puede usar PowerShell desde la raíz. El primer recorrido pasa de 12 páginas de 50 pagos a 10 páginas de 1.000 como en el móvil. Las dos series de tiempos mantienen 100 repeticiones y límite de 50. Se registra el tamaño de la lista de identificadores y los bytes de las respuestas HTTP en ambos motores.
 
 ```powershell
